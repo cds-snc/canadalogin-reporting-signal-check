@@ -78,10 +78,17 @@ peak_month <- monthly_sales |>
   slice_max(sales, n = 1)
 ```
 
+<!-- Each data-track div is one section in Google Analytics: a figure and its
+paragraph, named for the figure. -->
+
+::: {data-track="intro"}
 This is the **CanadaLogin Signal Check**, our read on CanadaLogin every two
 weeks. This edition covers three things: how far usage grew, how a new
 service compares with the rest, and one more story from the period.
 
+:::
+
+::: {data-track="figure-1"}
 **Each paragraph opens with its takeaway, not its topic.** The bolded action
 title is one short clause a reader can skim. The body then carries what the
 figure cannot, and bolds only the one or two numbers that prove the point: here,
@@ -113,6 +120,9 @@ add_cds_logo(add_watermark(scale_plot, date = report_date,
                            edition = params$edition))
 ```
 
+:::
+
+::: {data-track="figure-2"}
 **A newcomer is easier to judge beside its peers.** Highlight the new entry
 in brand orange and label every bar, so no reader has to estimate from the
 axis. Here the newcomer has **`r newcomer$n`** models.
@@ -149,6 +159,9 @@ add_cds_logo(add_watermark(category_plot, date = report_date,
                            edition = params$edition))
 ```
 
+:::
+
+::: {data-track="figure-3"}
 **Name a few groups and let the rest fall back to grey.** When many series
 compete, colour only the ones the paragraph talks about. Sales peaked at
 **`r comma(peak_month$sales)`** in
@@ -206,10 +219,14 @@ add_cds_logo(
 )
 ```
 
+:::
+
+::: {data-track="footer"}
 *Missed the previous edition? [Signal Check
 #8](`r published_url("20261005_signal-check.html")`) is a two-minute read.*
 
 {{< include _footer.qmd >}}
+:::
 
 {{< include _analytics.qmd >}}
 
