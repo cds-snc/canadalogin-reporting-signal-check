@@ -1,0 +1,574 @@
+---
+title: "CanadaLogin Signal Check"
+subtitle: "For the two-week period of November 16 to 29"
+author: "EDCP Data and Research Team"  # colin.douglas@cds-snc.ca
+date: "2026-11-30"
+params:
+  edition: 12
+format:
+  html:
+    embed-resources: true
+    theme: [cosmo, _fonts.scss]   # _fonts.scss: self-hosted brand fonts
+    toc: false
+    fig-width: 8
+    fig-height: 3.4
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+# Queries are frozen to the November 16 - 29, 2026 period.
+source("../R/connection.R")
+source("../R/branding.R")
+source("../R/colours.R")
+source("../R/publishing.R")
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(dbplyr)
+  library(tidyr)
+  library(ggplot2)
+  library(scales)
+})
+
+con <- connect_athena()
+
+# Watermark date: the date this report is first created.
+report_date <- as.Date("2026-11-30")
+
+period_start <- as.Date("2026-11-16")
+period_end <- as.Date("2026-11-29")
+
+# Monday of the launch week; the service went live Apr 22.
+series_start <- as.Date("2026-04-20")
+
+# The Partner Transition board snapshot taken the morning after the period.
+board_snapshot <- as.Date("2026-11-30")
+
+# Figure 3 judges only services live for two full months or more.
+live_by <- as.Date("2026-09-30")
+
+prev_end <- period_start - 1
+
+# Weekly date breaks, each week's Sunday from launch week to the period end.
+week_breaks <- seq(series_start + 6, period_end, by = "week")
+
+# An event's time as an Eastern Time timestamp. `time` is a UTC string.
+et_time <- sql(paste(
+  "with_timezone(CAST(substr(time, 1, 19) AS timestamp), 'UTC')",
+  "AT TIME ZONE 'America/Toronto'"
+))
+
+# The relying-party registry. IBM Verify data joins on application_id = alias.
+relying_parties <- load_relying_parties(con) |>
+  select(alias, rp_id, service_name, is_internal, launch_date)
+public_app_ids <- relying_parties$alias[!relying_parties$is_internal]
+
+# Figure 1 --------------------------------------------------------------------
+#
+# Distinct users since launch, per the cookbook's cumulative-unique-users recipe.
+# ytd_unique_users resets on January 1, so in 2026 it counts since launch.
+users_daily <- tbl(
+  con, in_schema("ibm_verify_events_transformed", "events_auth_total_logins")
+) |>
+  filter(
+    as.Date(from_date) >= series_start, as.Date(from_date) <= period_end
+  ) |>
+  group_by(day = as.Date(from_date)) |>
+  summarise(users = max(ytd_unique_users, na.rm = TRUE), .groups = "drop") |>
+  collect() |>
+  mutate(day = as.Date(day), users = as.double(users)) |>
+  arrange(day)
+
+users_latest <- slice_max(users_daily, day, n = 1)
+users_at_prev_end <- users_daily$users[users_daily$day == prev_end]
+users_per_week <- (users_latest$users - users_at_prev_end) / 2
+
+# The day the total passes 100,000 at this period's weekly pace.
+milestone_users <- 100000
+milestone_day <- users_latest$day +
+  ceiling((milestone_users - users_latest$users) / users_per_week * 7)
+
+# Figure 2 --------------------------------------------------------------------
+#
+# Legacy volume replaced, as By the Numbers defines it: the share of ECM's FY25-26
+# credentials whose ECM application has a live CanadaLogin replacement.
+ecm_baseline <- tbl(con, in_schema("ecm", "credential_baseline")) |>
+  select(ecm_service, department, credentials = active_credentials) |>
+  collect() |>
+  mutate(credentials = as.double(credentials))
+
+ecm_total <- sum(ecm_baseline$credentials)
+
+# Sign-in Canada maps to eight services, so it is split into partner groups;
+# each group counts once all of its own services are live.
+ecm_splits <- tbl(con, in_schema("ecm", "sic_split")) |>
+  select(ecm_service, part, rp_id, part_share) |>
+  collect()
+
+split_parts <- ecm_splits |>
+  distinct(ecm_service, part, part_share) |>
+  inner_join(select(ecm_baseline, ecm_service, credentials),
+             by = "ecm_service") |>
+  mutate(credentials = credentials * part_share / sum(part_share),
+         .by = ecm_service)
+
+# A whole ECM application is named for the service that replaced it, a split
+# part for its partner group.
+ecm_units <- bind_rows(
+  relying_parties |>
+    select(alias, rp_id, name = service_name) |>
+    inner_join(ecm_baseline, by = c(alias = "ecm_service")) |>
+    filter(!alias %in% ecm_splits$ecm_service) |>
+    transmute(unit = alias, name, rp_id = as.integer(rp_id), credentials),
+  ecm_splits |>
+    inner_join(select(split_parts, ecm_service, part, credentials),
+               by = c("ecm_service", "part")) |>
+    transmute(unit = paste(ecm_service, part), name = part,
+              rp_id = as.integer(rp_id), credentials)
+) |>
+  left_join(distinct(relying_parties, rp_id, launch_date), by = "rp_id") |>
+  summarise(
+    name = first(name),
+    credentials = first(credentials),
+    replaced_on = if (anyNA(launch_date)) as.Date(NA) else max(launch_date),
+    .by = unit
+  )
+
+legacy_steps <- ecm_units |>
+  filter(!is.na(replaced_on), replaced_on <= period_end) |>
+  summarise(
+    added = sum(credentials) / ecm_total,
+    names = paste(unique(name), collapse = " and "),
+    .by = replaced_on
+  ) |>
+  arrange(replaced_on) |>
+  mutate(share = cumsum(added))
+
+legacy_share <- max(legacy_steps$share)
+
+# The steps big enough to see, labelled on the chart.
+legacy_labelled <- filter(legacy_steps, added >= 0.0005)
+
+legacy_path <- tibble(
+  day = c(series_start, legacy_steps$replaced_on, period_end),
+  share = c(0, legacy_steps$share, legacy_share)
+)
+
+big_three <- c(
+  CRA = "Canada Revenue Agency",
+  IRCC = "Immigration, Refugees and Citizenship Canada",
+  ESDC = "Employment and Social Development Canada"
+)
+big_three_shares <- vapply(big_three, function(department) {
+  sum(ecm_baseline$credentials[ecm_baseline$department == department])
+}, numeric(1)) / ecm_total
+big_three_share <- sum(big_three_shares)
+other_share <- 1 - big_three_share - legacy_share
+
+# Credential counts behind the shares, for the prose.
+replaced_credentials <- legacy_share * ecm_total
+remaining_credentials <- ecm_total - replaced_credentials
+big_three_credentials <- big_three_share * ecm_total
+
+# Figure 3 --------------------------------------------------------------------
+#
+# Each partner's estimate of its peak monthly users, from the Partner Transition
+# board, joined to services on the issue key, which survives a rename.
+board_estimates <- tbl(con, in_schema("jira", "edcpptp")) |>
+  filter(as.Date(date) == board_snapshot, issue_type == "Application") |>
+  transmute(
+    key,
+    estimate = sql(paste(
+      "CAST(json_extract_scalar(custom_fields_json,",
+      "'$.customfield_13581') AS double)"
+    ))
+  ) |>
+  filter(!is.na(estimate)) |>
+  collect() |>
+  inner_join(relying_parties, by = c(key = "alias")) |>
+  filter(!is_internal, launch_date <= live_by)
+
+# Distinct users a month per service, so a user of two applications counts once.
+monthly_users <- tbl(
+  con, in_schema("ibm_verify_events_raw", "application_usage")
+) |>
+  filter(
+    result == "success",
+    !is.na(userid), userid != "", userid != "UNKNOWN",
+    applicationid %in% !!public_app_ids
+  ) |>
+  mutate(et_day = sql(paste0("date(", et_time, ")"))) |>
+  filter(et_day <= period_end) |>
+  mutate(month = sql("date_trunc('month', et_day)")) |>
+  distinct(applicationid, userid, month) |>
+  collect() |>
+  inner_join(select(relying_parties, alias, rp_id),
+             by = c(applicationid = "alias")) |>
+  group_by(rp_id, month) |>
+  summarise(users = n_distinct(userid), .groups = "drop")
+
+estimate_accuracy <- monthly_users |>
+  group_by(rp_id) |>
+  slice_max(users, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  inner_join(board_estimates, by = "rp_id") |>
+  mutate(
+    month = as.Date(month),
+    users = as.double(users),
+    ratio = users / estimate
+  ) |>
+  arrange(ratio)
+
+services_judged <- nrow(estimate_accuracy)
+# "About half or less": the ATIP Online Request Service reached 50.1%.
+services_half_or_less <- sum(estimate_accuracy$ratio < 0.55)
+services_near_double <- sum(estimate_accuracy$ratio > 1.9)
+
+# A count from one to nine as a word, per The Canadian Style; larger as digits.
+count_in_words <- function(n) {
+  words <- c("one", "two", "three", "four", "five", "six", "seven", "eight",
+             "nine")
+  if (n >= 1 && n <= 9) words[n] else comma(n)
+}
+```
+
+::: {data-track="intro"}
+This is the **CanadaLogin Signal Check**, our read on CanadaLogin every two
+weeks. This edition covers three things: how many users CanadaLogin now has,
+how much of the legacy sign in services CanadaLogin has replaced so far, and
+how well partners predicted their own volume.
+
+:::
+
+::: {data-track="figure-1"}
+**CanadaLogin keeps adding users at a steady pace.** By
+`r format_long_date(users_latest$day)`, CanadaLogin had
+**`r comma(users_latest$users)`** users, and it is growing by about
+**`r comma(users_per_week, accuracy = 100)`** new users a week. Without any
+significant changes, we are on track to pass `r comma(milestone_users)` users
+around `r format_long_date(milestone_day)`, `r format(milestone_day, "%Y")`.
+
+```{r users-since-launch}
+#| fig-alt: |
+#|   Line chart of CanadaLogin users since launch, by day, from April to
+#|   November 29, 2026. The line climbs steadily to 78,169 users, growing by
+#|   about 2,700 a week over the last two weeks, which are shaded.
+users_plot <- ggplot(users_daily, aes(day, users)) +
+  annotate(
+    "rect", xmin = period_start, xmax = period_end,
+    ymin = -Inf, ymax = Inf, fill = colors$greyscale[5]
+  ) +
+  geom_line(colour = colors$brand["blue"], linewidth = 1) +
+  geom_point(data = users_latest, colour = colors$brand["red"], size = 3) +
+  geom_text(
+    data = users_latest, aes(label = comma(users)),
+    colour = colors$brand["red"], hjust = 1.1, vjust = -0.9,
+    fontface = "bold", size = 3.6
+  ) +
+  scale_y_continuous(
+    labels = comma, limits = c(0, NA), expand = expansion(mult = c(0, 0.12))
+  ) +
+  scale_x_date(breaks = week_breaks, date_labels = "%b %d") +
+  theme_cds() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  labs(
+    x = NULL, y = "Users since launch",
+    title = "CanadaLogin continues to grow at a steady pace",
+    subtitle = "Distinct users who have signed in since the April 2026 launch."
+  )
+
+add_cds_logo(add_watermark(users_plot, date = report_date,
+                           edition = params$edition))
+```
+
+:::
+
+::: {data-track="figure-2"}
+**Services are moving to CanadaLogin from the legacy ECM service slowly but
+steadily.** External Credential Management (ECM) is the service behind GCKey
+and the Interac Sign-In Service. The services that have moved to
+CanadaLogin accounted for about `r comma(replaced_credentials, accuracy = 1000)`
+of ECM's credentials, or **`r percent(legacy_share, accuracy = 0.1)`**. The
+bulk of ECM has not moved yet: about
+**`r number(remaining_credentials / 1e6, accuracy = 0.1)` million** credentials
+belong to services still on ECM, and
+`r number(big_three_credentials / 1e6, accuracy = 0.1)` million of those belong
+to the "big three": the Canada Revenue Agency (CRA), Immigration, Refugees and
+Citizenship Canada (IRCC), and Employment and Social Development Canada (ESDC).
+
+```{r legacy-volume-replaced}
+#| fig-height: 4.2
+#| fig-alt: |
+#|   Two panels. Left, a stacked bar of ECM's credentials: most of the 28.0
+#|   million still on ECM belong to CRA, IRCC and ESDC, and a thin sliver at the
+#|   bottom, 0.5%, has moved to CanadaLogin. Right, that sliver zoomed in: a step
+#|   chart from April to November 29, 2026, rising as services move.
+# The zoomed panel's top. Both panels have no padding, so the zoom lines meet
+# the bar at exactly this share and the zoomed panel at its top.
+legacy_axis_top <- 0.01
+legacy_latest <- tibble(day = period_end, share = legacy_share)
+
+# The first level stacks on top, so the replaced sliver sits at the bottom.
+legacy_bar <- tibble(
+  segment = c("replaced", "Other", "ESDC", "CRA", "IRCC"),
+  share = c(
+    legacy_share, other_share, unname(big_three_shares[c("ESDC", "CRA", "IRCC")])
+  )
+) |>
+  mutate(
+    mid = cumsum(share) - share / 2,
+    segment = factor(segment, levels = rev(segment))
+  )
+bar_labels <- legacy_bar |>
+  filter(segment != "replaced") |>
+  mutate(
+    label = paste0(segment, "\n", percent(share, accuracy = 1)),
+    colour = if_else(segment == "IRCC", "white", "grey15")
+  )
+
+# The bar fills its panel, so the zoom lines start at its edge.
+bar_panel <- ggplot(legacy_bar, aes(x = 1, y = share, fill = segment)) +
+  geom_col(width = 1) +
+  geom_text(
+    data = bar_labels, aes(x = 1, y = mid, label = label, colour = colour),
+    inherit.aes = FALSE, size = 3.2, lineheight = 0.9
+  ) +
+  # The sliver is too thin to read, so its label sits under the bar.
+  annotate(
+    "text", x = 1, y = -0.02, vjust = 1, lineheight = 0.9, size = 3.2,
+    fontface = "bold", colour = colors$brand["blue"],
+    label = paste0("Replaced\n", percent(legacy_share, accuracy = 0.1))
+  ) +
+  # A fixed 0 to 100% range, so the label below stays outside the panel.
+  coord_cartesian(ylim = c(0, 1), expand = FALSE, clip = "off") +
+  scale_colour_identity() +
+  scale_fill_manual(
+    values = c(
+      IRCC = unname(colors$brand["forest"]),
+      CRA = unname(colors$brand_base["green"]),
+      ESDC = unname(colors$brand_action["yellow"]),
+      Other = unname(colors$brand_grounding["grey"]),
+      replaced = unname(colors$brand["blue"])
+    ),
+    guide = "none"
+  ) +
+  scale_y_continuous(labels = percent, breaks = seq(0, 1, by = 0.25)) +
+  theme_cds() +
+  theme(
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor.x = element_blank(),
+    plot.margin = margin(5.5, 0, 5.5, 5.5)
+  ) +
+  labs(x = NULL, y = "Share of ECM credentials")
+
+# Zoom lines from the bar's bottom 1% out to the full height of the zoomed panel.
+zoom_panel <- ggplot() +
+  annotate(
+    "segment", x = c(0, 0), xend = c(1, 1),
+    y = c(0, legacy_axis_top), yend = c(0, 1),
+    colour = "grey55", linewidth = 0.4, linetype = "dashed"
+  ) +
+  coord_cartesian(xlim = c(0, 1), ylim = c(0, 1), expand = FALSE) +
+  theme_void() +
+  theme(plot.margin = margin(5.5, 0, 5.5, 0))
+
+line_panel <- ggplot(legacy_path, aes(day, share)) +
+  geom_step(colour = colors$brand["blue"], linewidth = 1, direction = "hv") +
+  geom_point(
+    data = legacy_labelled, aes(replaced_on, share),
+    colour = colors$brand["blue"], size = 2.4
+  ) +
+  geom_text(
+    data = legacy_labelled, aes(replaced_on, share, label = names),
+    hjust = -0.05, vjust = -0.6, size = 3.2, colour = "grey20"
+  ) +
+  geom_point(data = legacy_latest, colour = colors$brand["red"], size = 3) +
+  geom_text(
+    data = legacy_latest,
+    aes(label = paste(percent(share, accuracy = 0.1), "replaced")),
+    colour = colors$brand["red"], hjust = 1, vjust = -0.9,
+    fontface = "bold", size = 3.6
+  ) +
+  # The axis sits on the right, leaving the left edge free for the zoom lines.
+  scale_y_continuous(
+    breaks = seq(0, legacy_axis_top, by = 0.002),
+    labels = label_percent(accuracy = 0.1),
+    limits = c(0, legacy_axis_top), expand = expansion(mult = 0),
+    position = "right"
+  ) +
+  # A break every week, every second one labelled back from the period end.
+  scale_x_date(
+    breaks = week_breaks,
+    labels = ifelse(rev(seq_along(week_breaks)) %% 2 == 1,
+                    format(week_breaks, "%b %d"), ""),
+    expand = expansion(mult = c(0, 0.01))
+  ) +
+  theme_cds() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    plot.margin = margin(5.5, 5.5, 5.5, 0)
+  ) +
+  labs(x = NULL, y = "Replaced (zoomed)")
+
+legacy_plot <- patchwork::wrap_plots(
+  bar_panel, zoom_panel, line_panel, widths = c(1, 0.35, 4.2)
+) +
+  patchwork::plot_annotation(
+    title = "Services are moving to CanadaLogin from ECM slowly but steadily",
+    subtitle = "ECM credential volume of services that have moved to CanadaLogin.",
+    theme = theme_cds()
+  )
+
+# Taller figure, so the logo height fraction is scaled to match the others.
+add_cds_logo(
+  add_watermark(cowplot::ggdraw(legacy_plot), date = report_date,
+                edition = params$edition),
+  height = 0.13 * 3.4 / 4.2
+)
+```
+
+:::
+
+::: {data-track="figure-3"}
+**Partners' estimates of their own volume are unreliable.** The Partner
+Transition Team (PTT) tracks each online service's move to CanadaLogin on a
+Jira board. The Data and Research team's data pipeline now loads this board
+nightly, so its data can be used in reporting.
+
+One thing PTT records for each service is the partner's estimate of its peak
+monthly users. Some of these estimates are close, but many are far off. Of the
+`r count_in_words(services_judged)` online services live since September or
+earlier, **`r count_in_words(services_half_or_less)`** reached about half of
+their estimate or less in their busiest month, and
+**`r count_in_words(services_near_double)`** about double. Treat partner
+estimates as a starting point, not a definitive forecast. A large online service
+is expected to join in January, and we should be ready for its volume to land
+well above or below its partner's estimate.
+
+```{r estimate-accuracy}
+#| fig-height: 4.2
+#| fig-alt: |
+#|   Dot chart, on a log scale, of seven online services' peak monthly users:
+#|   the partner's estimate as a hollow dot and the busiest month on CanadaLogin
+#|   as a solid dot, joined by an arrow. Blue arrows mark the three that reached
+#|   about half their estimate or less, and orange the two that reached about
+#|   double; the other two came close.
+# Rows bottom to top in ratio order, including services drawn with no arrow.
+service_order <- estimate_accuracy$service_name
+
+# The larger value is labelled on its right, the smaller on its left; a tie is
+# labelled once, on the actual.
+accuracy_points <- estimate_accuracy |>
+  pivot_longer(c(estimate, users), names_to = "measure", values_to = "value") |>
+  mutate(
+    other = sum(value) - value,
+    side = if_else(
+      value > other | (value == other & measure == "users"), "right", "left"
+    ),
+    label = case_when(
+      value == other & measure == "estimate" ~ "",
+      measure == "users" ~ paste0(
+        comma(value), " (", percent(ratio, accuracy = 1), ")"
+      ),
+      .default = comma(value)
+    ),
+    .by = service_name
+  )
+
+# Arrows run from the estimate to the actual, stopping short of each dot. A
+# gap too small for an arrowhead, such as VAC Healthshare's, gets none.
+accuracy_gaps <- estimate_accuracy |>
+  mutate(
+    gap = log10(users / estimate),
+    direction = if_else(gap > 0, "low", "high"),
+    from = 10^(log10(estimate) + sign(gap) * 0.045),
+    to = 10^(log10(users) - sign(gap) * 0.045)
+  ) |>
+  filter(abs(gap) > 0.1)
+
+accuracy_plot <- ggplot(accuracy_points, aes(value, service_name)) +
+  geom_segment(
+    data = accuracy_gaps,
+    aes(x = from, xend = to, y = service_name, yend = service_name,
+        colour = direction),
+    linewidth = 1, arrow = arrow(length = unit(0.16, "cm"), type = "closed")
+  ) +
+  geom_point(
+    aes(shape = measure), colour = "grey25", fill = "white",
+    size = 3.2, stroke = 1.2
+  ) +
+  # Nudges are in log10 units, clear of the dot either side.
+  geom_text(
+    data = filter(accuracy_points, side == "right"), aes(label = label),
+    hjust = 0, nudge_x = 0.07, size = 3.2
+  ) +
+  geom_text(
+    data = filter(accuracy_points, side == "left"), aes(label = label),
+    hjust = 1, nudge_x = -0.07, size = 3.2
+  ) +
+  scale_shape_manual(
+    values = c(estimate = 21, users = 19),
+    labels = c(
+      estimate = "Partner's estimate", users = "Busiest month on CanadaLogin"
+    ),
+    name = NULL
+  ) +
+  # Blue and orange stay distinct for colour-blind readers.
+  scale_colour_manual(
+    values = c(
+      high = unname(colors$brand["blue"]),
+      low = unname(colors$brand_action["orange"])
+    ),
+    labels = c(high = "Estimate too high", low = "Estimate too low"),
+    name = NULL
+  ) +
+  scale_y_discrete(limits = service_order) +
+  # Log scale: estimates run from 50 to 30,000, so a linear axis would crush all
+  # but two services against zero. Every dot carries its value instead.
+  scale_x_log10(
+    labels = comma, breaks = 10^(2:4),
+    expand = expansion(mult = c(0.12, 0.12))
+  ) +
+  guides(
+    shape = guide_legend(order = 1), colour = guide_legend(order = 2)
+  ) +
+  theme_cds() +
+  theme(
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor.x = element_blank(),
+    legend.position = "bottom",
+    legend.justification = "left",
+    legend.box = "vertical",
+    legend.box.just = "left",
+    legend.spacing.y = unit(0, "pt")
+  ) +
+  labs(
+    x = "Users in a month (log scale)", y = NULL,
+    title = "Partners often misjudge their own size, in both directions",
+    subtitle = "Peak monthly users, estimated by the partner vs. actual."
+  )
+
+# Taller figure, so the logo height fraction is scaled to match the others.
+add_cds_logo(
+  add_watermark(accuracy_plot, date = report_date, edition = params$edition),
+  height = 0.13 * 3.4 / 4.2
+)
+```
+
+:::
+
+::: {data-track="footer"}
+*Missed the previous edition? [Signal Check
+#`r params$edition - 1`](`r published_url("20261116_signal-check.html")`) is
+a two-minute read.*
+
+{{< include _footer.qmd >}}
+:::
+
+{{< include _analytics.qmd >}}
+
+{{< include _render-info.qmd >}}
