@@ -13,10 +13,11 @@
 #' alone is enough to run the gate.
 #'
 #' Checks:
-#'   1. Registry complete - every application_name in the data lake resolves
+#'   1. Registry complete - every application_id in the data lake resolves
 #'      through rp.alias, and the service it resolves to has all fields filled.
+#'      Skips "UNKNOWN", the ID of events with no application.
 #'      Read-only: the registry comes from a hand-maintained sheet, so the run
-#'      fails with instructions to add the name there.
+#'      fails with instructions to add the ID there.
 #'   2. Reporting period complete - IBM Verify data runs through the most recent
 #'      complete Sunday, with no missing days in the two-week period.
 #'   3. Call centre current - allowing the feed's full-week lag, the Sun-Sat week
@@ -91,51 +92,56 @@ run_preflight_safety_check <- function(con,
   # read-only: it reports what is missing rather than filling it in.
   registry <- load_relying_parties(con)
 
-  # An application_name that does not resolve through rp.alias would be
-  # dropped silently by an inner join, so surface it here.
+  # An unresolved ID would drop silently from an inner join, so surface it here.
   data_lake_parties <- tbl(con, in_schema("ibm_verify_events_transformed", "events_app_login_counts")) |>
-    group_by(application_name) |>
-    summarise(first_seen = min(from_date, na.rm = TRUE), .groups = "drop") |>
+    filter(!application_id %in% ibm_excluded_application_ids) |>
+    distinct(application_id, application_name, from_date) |>
     collect() |>
-    mutate(first_seen = as.Date(first_seen))
+    mutate(from_date = as.Date(from_date)) |>
+    group_by(application_id) |>
+    summarise(
+      first_seen = min(from_date),
+      app_label = application_name[which.max(from_date)],
+      .groups = "drop"
+    )
 
   unresolved <- data_lake_parties |>
-    anti_join(registry, by = "application_name") |>
+    anti_join(registry, by = c(application_id = "alias")) |>
     mutate(problem = glue(
-      "'{application_name}' is in app_login_counts (first seen ",
-      "{format_date(first_seen)}) but has no row in rp.alias - add it to the ",
-      "relying-parties sheet"
+      "application ID {application_id} ('{app_label}') is in app_login_counts ",
+      "(first seen {format_date(first_seen)}) but has no row in rp.alias - ",
+      "add it to the relying-parties sheet"
     )) |>
     pull(problem)
 
-  # A service that an alias resolves to, but whose own fields are unfilled.
+  # A service that an ID resolves to, but whose own fields are unfilled.
   required_fields <- c("service_name", "operator", "is_internal", "launch_date")
   incomplete <- registry |>
-    filter(application_name %in% data_lake_parties$application_name) |>
+    inner_join(data_lake_parties, by = c(alias = "application_id")) |>
     mutate(across(everything(), as.character)) |>
     pivot_longer(all_of(required_fields), names_to = "field",
                  values_to = "value") |>
     filter(is_blank(value)) |>
-    group_by(application_name) |>
+    group_by(alias, app_label) |>
     summarise(blank_fields = glue_collapse(field, sep = ", "),
               .groups = "drop") |>
     mutate(problem = glue(
-      "fill in [{blank_fields}] for '{application_name}' in the ",
-      "relying-parties sheet"
+      "fill in [{blank_fields}] for application ID {alias} ('{app_label}') ",
+      "in the relying-parties sheet"
     )) |>
     pull(problem)
 
   registry_problems <- c(unresolved, incomplete)
 
   in_use <- registry |>
-    filter(application_name %in% data_lake_parties$application_name)
+    filter(alias %in% data_lake_parties$application_id)
 
   record_check(
     1,
     "Registry complete - every relying party resolves through rp.alias",
     passed = length(registry_problems) == 0,
     details = if (length(registry_problems) == 0) {
-      glue("{nrow(in_use)} application names resolving to ",
+      glue("{nrow(in_use)} application IDs resolving to ",
            "{dplyr::n_distinct(in_use$service_name)} services, all fields present")
     } else {
       registry_problems
