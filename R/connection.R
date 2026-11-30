@@ -39,11 +39,9 @@ check_packages <- function() {
 
 # Relying-party registry -----------------------------------------------------
 
-# The relying-party registry: rp.service (one row per service) joined to
-# rp.alias (one row per name a source system uses for it). Returns one row per
-# alias, keyed on application_name so it joins onto the IBM Verify tables.
+# The relying-party registry, one row per alias. Join IBM Verify data on
+# `application_id = alias`; `application_name` copies `alias` for frozen editions.
 # Several aliases map to one service, so aggregate after joining, never before.
-# Google Analytics aliases are included; they never match IBM Verify data.
 load_relying_parties <- function(con) {
   aliases <- dplyr::tbl(con, dbplyr::in_schema("rp", "alias")) |>
     dplyr::select("alias", "rp_id", "source") |>
@@ -56,6 +54,7 @@ load_relying_parties <- function(con) {
 
   registry <- merge(aliases, services, by = "rp_id", all.x = TRUE)
   out <- data.frame(
+    alias            = registry$alias,
     application_name = registry$alias,
     service_name     = registry$service_name_en,
     service_name_fr  = registry$service_name_fr,
@@ -67,7 +66,7 @@ load_relying_parties <- function(con) {
     alias_source     = registry$source,
     stringsAsFactors = FALSE
   )
-  out <- out[order(out$launch_date, out$service_name, out$application_name), ]
+  out <- out[order(out$launch_date, out$service_name, out$alias), ]
   rownames(out) <- NULL
   out
 }
@@ -76,6 +75,9 @@ load_relying_parties <- function(con) {
 
 launch_date <- as.Date("2026-04-22")
 launch_week_start <- as.Date("2026-04-20")  # Monday of the launch week
+
+# IBM Verify's ID for an event with no application. Not a relying party.
+ibm_excluded_application_ids <- "UNKNOWN"
 
 # Configuration --------------------------------------------------------------
 

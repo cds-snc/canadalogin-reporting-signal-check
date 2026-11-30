@@ -49,9 +49,23 @@ suppressPackageStartupMessages({
 
 con <- connect_athena()
 
-# Relying-party registry from the rp schema, one row per application_name.
-relying_parties <- load_relying_parties(con)
-internal_apps <- relying_parties$application_name[relying_parties$is_internal]
+# Join IBM Verify data on application_id = alias. The application_name copy is
+# for frozen editions and would clash with the data's own column.
+relying_parties <- load_relying_parties(con) |>
+  select(-application_name)
+internal_app_ids <- relying_parties$alias[relying_parties$is_internal]
+public_app_ids <- relying_parties$alias[!relying_parties$is_internal]
+
+# Internal components, and "UNKNOWN", the ID of events with no application.
+excluded_app_ids <- c(internal_app_ids, ibm_excluded_application_ids)
+
+# The latest name for each application ID (cookbook: sign-ins-by-application).
+app_labels <- tbl(
+  con, in_schema("ibm_verify_events_transformed", "events_application_mapping")
+) |>
+  filter(date == max(date, na.rm = TRUE)) |>
+  select(application_id, app_label = application_name) |>
+  collect()
 
 # Palettes -------------------------------------------------------------------
 #
@@ -438,9 +452,8 @@ signed_in_users <- first_seen("authentication_activity", "subject") |>
   summarise(first_day = min(substr(time, 1L, 10L)), .groups = "drop") |>
   collect()
 
-public_apps <- relying_parties$application_name[!relying_parties$is_internal]
 partner_users <- first_seen("application_usage", "userid") |>
-  filter(result == "success", applicationname %in% !!public_apps) |>
+  filter(result == "success", applicationid %in% !!public_app_ids) |>
   group_by(user) |>
   summarise(first_day = min(substr(time, 1L, 10L)), .groups = "drop") |>
   collect()
@@ -712,23 +725,21 @@ The registry in launch order, with the period shaded. A party inside the band is
 newly onboarded and worth a mention. Internal parties are grey.
 
 ```{r rp-timeline-data}
-rp_timeline <- relying_parties |>
-  mutate(
-    onboarded_this_period = launch_date >= period_start & launch_date <= period_end
-  ) |>
-  arrange(launch_date)
-
 # First appearance in the data lake, to cross-check the registry's launch_date.
+# An unregistered ID keeps its row, with blank registry fields.
 first_seen <- tbl(con, in_schema("ibm_verify_events_transformed", "events_app_login_counts")) |>
-  group_by(application_name) |>
+  filter(!application_id %in% ibm_excluded_application_ids) |>
+  group_by(application_id) |>
   summarise(first_seen = min(from_date, na.rm = TRUE), .groups = "drop") |>
   collect() |>
   mutate(first_seen = as.Date(first_seen))
 
-rp_timeline <- rp_timeline |>
-  left_join(first_seen, by = "application_name") |>
+rp_timeline <- first_seen |>
+  left_join(app_labels, by = "application_id") |>
+  left_join(relying_parties, by = c(application_id = "alias")) |>
   mutate(
-    app_row = reorder(application_name, -as.numeric(launch_date)),
+    onboarded_this_period = launch_date >= period_start & launch_date <= period_end,
+    app_row = reorder(app_label, -as.numeric(launch_date)),
     # A party launched after the period is clamped to a point.
     seg_end = if_else(launch_date > period_end, launch_date, period_end)
   )
@@ -739,8 +750,8 @@ rp_timeline <- rp_timeline |>
 ::: {.g-col-7}
 ```{r fig-rp-timeline}
 #| fig-alt: |
-#|   Horizontal timeline of every registered relying party ordered by launch
-#|   date, each drawn as a point at its launch with a line running to the end of
+#|   Horizontal timeline of every IBM Verify application ordered by its service's
+#|   launch date, each drawn as a point at launch with a line running to the end of
 #|   the reporting period. Public services are coloured, internal ones grey, and
 #|   the two-week reporting period is shaded.
 ggplot(rp_timeline) +
@@ -780,11 +791,12 @@ ggplot(rp_timeline) +
 #| echo: false
 dash_table(
   rp_timeline |>
-    select(application_name, service_name, operator, is_internal,
+    select(app_label, application_id, service_name, operator, is_internal,
            launch_date, first_seen, onboarded_this_period) |>
     arrange(desc(launch_date)),
   columns = list(
-    application_name = colDef(name = "Application", align = "left", minWidth = 170),
+    app_label = colDef(name = "Application", align = "left", minWidth = 170),
+    application_id = colDef(name = "Application ID", align = "left", minWidth = 160),
     service_name = colDef(name = "Service", align = "left", minWidth = 130),
     operator = colDef(name = "Operator", align = "left", minWidth = 150),
     is_internal = colDef(name = "Internal", minWidth = 75),
@@ -804,38 +816,46 @@ Sum of `app_login_counts.total_logins`, public apps only. The bar is the period;
 the weekly trend since launch is the read to trust.
 
 ```{r signins-data}
+# An unregistered ID keeps its latest name as its service, so totals add up.
+label_apps <- function(df) {
+  df |>
+    left_join(app_labels, by = "application_id") |>
+    left_join(relying_parties, by = c(application_id = "alias")) |>
+    mutate(service_name = coalesce(service_name, app_label))
+}
+
 signins_period <- tbl(con, in_schema("ibm_verify_events_transformed", "events_app_login_counts")) |>
   filter(
     as.Date(from_date) >= as.Date(period_start),
     as.Date(from_date) <= as.Date(period_end),
-    !application_name %in% internal_apps
+    !application_id %in% excluded_app_ids
   ) |>
-  group_by(application_name) |>
+  group_by(application_id) |>
   summarise(
     total_logins = sum(as.double(total_logins), na.rm = TRUE),
     .groups = "drop"
   ) |>
   arrange(desc(total_logins)) |>
   collect() |>
-  left_join(relying_parties, by = "application_name")
+  label_apps()
 
 signins_weekly <- tbl(con, in_schema("ibm_verify_events_transformed", "events_app_login_counts")) |>
   filter(
     as.Date(from_date) >= as.Date(launch_week_start),
     as.Date(from_date) <= as.Date(period_end),
-    !application_name %in% internal_apps
+    !application_id %in% excluded_app_ids
   ) |>
   transmute(
-    application_name,
+    application_id,
     day = as.Date(from_date),
     total_logins = as.double(total_logins)
   ) |>
   collect() |>
   mutate(week_end = monday_of(day) + 6) |>
-  group_by(application_name, week_end) |>
+  group_by(application_id, week_end) |>
   summarise(total_logins = sum(total_logins, na.rm = TRUE), .groups = "drop") |>
-  left_join(relying_parties, by = "application_name") |>
-  arrange(application_name, week_end)
+  label_apps() |>
+  arrange(app_label, week_end)
 ```
 
 ::: {.column-page}
@@ -876,12 +896,12 @@ ggplot(
 #| echo: false
 dash_table(
   signins_period |>
-    select(service_name, operator, total_logins, application_name),
+    select(service_name, operator, total_logins, app_label),
   columns = list(
     service_name = colDef(name = "Service", align = "left", minWidth = 130),
     operator = colDef(name = "Operator", align = "left", minWidth = 150),
     total_logins = colDef(name = "SSO events", format = colFormat(separators = TRUE)),
-    application_name = colDef(name = "Application", align = "left", minWidth = 170)
+    app_label = colDef(name = "Application", align = "left", minWidth = 170)
   )
 )
 ```
@@ -1002,18 +1022,18 @@ adoption_curve <- tbl(con, in_schema("ibm_verify_events_transformed", "events_ap
   filter(
     as.Date(from_date) >= as.Date(launch_week_start),
     as.Date(from_date) <= as.Date(period_end),
-    !application_name %in% internal_apps
+    !application_id %in% excluded_app_ids
   ) |>
   transmute(
-    application_name,
+    application_id,
     day = as.Date(from_date),
     ytd_unique_users = as.double(ytd_unique_users)
   ) |>
   collect() |>
   # ytd is monotonic within a day, so max is the day's value.
-  group_by(application_name, day) |>
+  group_by(application_id, day) |>
   summarise(unique_users = max(ytd_unique_users, na.rm = TRUE), .groups = "drop") |>
-  group_by(application_name) |>
+  group_by(application_id) |>
   mutate(
     # Each app's launch is its first day in app_login_counts; t = 1 there.
     app_launch = min(day),
@@ -1021,7 +1041,7 @@ adoption_curve <- tbl(con, in_schema("ibm_verify_events_transformed", "events_ap
   ) |>
   ungroup() |>
   filter(days_since_launch <= 90) |>
-  left_join(relying_parties, by = "application_name") |>
+  label_apps() |>
   arrange(service_name, days_since_launch)
 ```
 
@@ -1084,16 +1104,16 @@ launch_aligned <- tbl(con, in_schema("ibm_verify_events_transformed", "events_ap
   filter(
     as.Date(from_date) >= as.Date(launch_week_start),
     as.Date(from_date) <= as.Date(period_end),
-    !application_name %in% internal_apps
+    !application_id %in% excluded_app_ids
   ) |>
   transmute(
-    application_name,
+    application_id,
     day = as.Date(from_date),
     sso_events = as.double(total_logins)
   ) |>
   collect() |>
-  inner_join(relying_parties |> select(application_name, service_name),
-             by = "application_name") |>
+  inner_join(relying_parties |> select(alias, service_name),
+             by = c(application_id = "alias")) |>
   group_by(service_name, day) |>
   summarise(sso_events = sum(sso_events, na.rm = TRUE), .groups = "drop") |>
   inner_join(service_launches, by = "service_name") |>
@@ -1701,19 +1721,24 @@ inflate it, so it is shown for all apps and for public apps only.
 ```{r apps-per-credential-data}
 # Week-ending value of each cumulative series (max, as ytd rises within a
 # week), per-app sums split by internal flag, then the ratio.
+# The "UNKNOWN" ID is left out: its one user is a placeholder, not a credential.
 app_ytd_weekly <- tbl(con, in_schema("ibm_verify_events_transformed", "events_app_login_counts")) |>
-  filter(as.Date(from_date) >= as.Date(launch_week_start), as.Date(from_date) <= as.Date(period_end)) |>
+  filter(
+    as.Date(from_date) >= as.Date(launch_week_start),
+    as.Date(from_date) <= as.Date(period_end),
+    !application_id %in% ibm_excluded_application_ids
+  ) |>
   transmute(
-    application_name,
+    application_id,
     day = as.Date(from_date),
     ytd_unique_users = as.double(ytd_unique_users)
   ) |>
   collect() |>
   mutate(
     week_end = monday_of(day) + 6,
-    is_internal = application_name %in% internal_apps
+    is_internal = application_id %in% internal_app_ids
   ) |>
-  group_by(application_name, is_internal, week_end) |>
+  group_by(application_id, is_internal, week_end) |>
   summarise(app_ytd = max(ytd_unique_users, na.rm = TRUE), .groups = "drop") |>
   group_by(week_end) |>
   summarise(
