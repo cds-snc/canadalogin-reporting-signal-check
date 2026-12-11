@@ -482,7 +482,7 @@ Tada, all your numbers in one place
 :::
 
 ::: {.wr-in .wr-body}
-Questions, or want the details? Find us in #edcp-data-and-research.
+Questions? Find us on Slack
 :::
 
 ::: {.wr-in}
@@ -490,10 +490,11 @@ Questions, or want the details? Find us in #edcp-data-and-research.
 :::
 
 ::: {.wr-in .wr-small}
-Made by the EDCP Data and Research Team. Counts run from launch on
+Made by the EDCP Data and Research Team.\
+Counts run from launch on
 `r format_long_date(year_start)` to `r format_long_date(period_end)`.
 
-![](../img/cds-snc.png){.wr-signature fig-alt="Canadian Digital Service"}
+[![](../img/cds-snc.png){.wr-signature fig-alt="Canadian Digital Service"}](https://digital.canada.ca)
 :::
 :::
 
