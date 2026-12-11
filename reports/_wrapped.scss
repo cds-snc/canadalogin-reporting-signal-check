@@ -1,0 +1,508 @@
+// Wrapped-style cards for Signal Check #14 (CanadaLoginfy Wrapped) only.
+//
+// Evokes the year-in-review look without Spotify's marks or fonts: near-black
+// cards, blurred neon glows, film grain, and a wide black display face. Cards
+// fill the window and snap on scroll; on a wide screen they sit in a centred
+// phone-shaped column over a full-window glow.
+
+/*-- scss:defaults --*/
+
+$body-bg: #0b0b0b;
+$body-color: #ffffff;
+$link-color: #cdf564;
+
+/*-- scss:rules --*/
+
+@font-face {
+  font-family: "Archivo Expanded";
+  src: url("../fonts/archivo-expanded-900.woff2") format("woff2");
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --lime: #cdf564;
+  --teal: #4fd1c5;
+  --coral: #f6877b;
+  --lavender: #a99ff5;
+  --ink: #121212;
+  // The phone column: full width on a phone, 9:16 of the window elsewhere.
+  --col: min(100vw, calc(100svh * 9 / 16));
+  --display: "Archivo Expanded", "Arial Black", sans-serif;
+  --accent: #ffffff;
+}
+
+html {
+  background: #0b0b0b;
+  scroll-snap-type: y mandatory;
+  scroll-behavior: smooth;
+}
+
+body {
+  background: transparent;
+  color: #ffffff;
+  margin: 0;
+  overflow-x: hidden;
+}
+
+// The title only names the page in the tab and in analytics.
+#title-block-header,
+.quarto-title-block {
+  display: none;
+}
+
+#quarto-content,
+#quarto-document-content,
+main.content {
+  margin: 0 !important;
+  padding: 0 !important;
+  max-width: none !important;
+}
+
+#quarto-document-content > p:empty {
+  display: none;
+}
+
+// Background ------------------------------------------------------------------
+
+.wr-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  overflow: hidden;
+  filter: blur(70px) saturate(1.25);
+
+  span {
+    position: absolute;
+    width: 70vmax;
+    height: 70vmax;
+    border-radius: 50%;
+    opacity: 0.55;
+    animation: wr-drift 48s ease-in-out infinite alternate;
+  }
+
+  span:nth-child(1) {
+    left: -30vmax;
+    top: -30vmax;
+    background: radial-gradient(circle, #3fa34d 0, transparent 62%);
+  }
+
+  span:nth-child(2) {
+    right: -30vmax;
+    top: -10vmax;
+    background: radial-gradient(circle, #5b3cd6 0, transparent 62%);
+    animation-duration: 56s;
+    animation-delay: -12s;
+  }
+
+  span:nth-child(3) {
+    left: -10vmax;
+    bottom: -40vmax;
+    background: radial-gradient(circle, #e8503a 0, transparent 60%);
+    animation-duration: 62s;
+    animation-delay: -30s;
+  }
+
+  span:nth-child(4) {
+    right: -25vmax;
+    bottom: -35vmax;
+    background: radial-gradient(circle, #4b8ef5 0, transparent 62%);
+    animation-duration: 52s;
+    animation-delay: -20s;
+  }
+}
+
+@keyframes wr-drift {
+  from { transform: translate(0, 0) scale(1); }
+  to { transform: translate(8vmax, 6vmax) scale(1.12); }
+}
+
+// Film grain over everything: an SVG noise filter, base64 so the resource
+// embedder does not read its url(#n) as a file path.
+.wr-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0.16;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScyMjAnIGhlaWdodD0nMjIwJz48ZmlsdGVyIGlkPSduJz48ZmVUdXJidWxlbmNlIHR5cGU9J2ZyYWN0YWxOb2lzZScgYmFzZUZyZXF1ZW5jeT0nMC44NScgbnVtT2N0YXZlcz0nMycgc3RpdGNoVGlsZXM9J3N0aXRjaCcvPjwvZmlsdGVyPjxyZWN0IHdpZHRoPScxMDAlJyBoZWlnaHQ9JzEwMCUnIGZpbHRlcj0ndXJsKCNuKScvPjwvc3ZnPg==");
+}
+
+// Cards -----------------------------------------------------------------------
+
+.wcard {
+  position: relative;
+  isolation: isolate;
+  width: var(--col);
+  min-height: 100svh;
+  margin: 0 auto;
+  padding: 4rem 1.6rem 7.5rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  align-items: center;
+  gap: 1.1rem;
+  text-align: center;
+  color: var(--accent);
+  overflow: hidden;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  background: var(--ink);
+
+  // Two glows per card, top and bottom, as in the reference screens.
+  &::before,
+  &::after {
+    content: "";
+    position: absolute;
+    left: -25%;
+    width: 150%;
+    height: 45%;
+    z-index: -1;
+    border-radius: 50%;
+    filter: blur(38px);
+    opacity: 0.85;
+    animation: wr-glow 18s ease-in-out infinite alternate;
+  }
+
+  &::before {
+    top: -22%;
+    background: radial-gradient(ellipse at 50% 60%,
+      var(--glow-a) 0, var(--glow-b) 35%, transparent 68%);
+  }
+
+  &::after {
+    bottom: -22%;
+    background: radial-gradient(ellipse at 50% 40%,
+      var(--glow-b) 0, var(--glow-a) 35%, transparent 68%);
+    animation-delay: -9s;
+  }
+
+  p {
+    margin: 0;
+  }
+}
+
+@keyframes wr-glow {
+  from { transform: translateX(-6%) rotate(-4deg); }
+  to { transform: translateX(6%) rotate(4deg); }
+}
+
+.wr-lime { --accent: var(--lime); --glow-a: #3fa34d; --glow-b: #8fd3ff; }
+.wr-teal { --accent: var(--teal); --glow-a: #e8503a; --glow-b: #7f7bf5; }
+.wr-coral { --accent: var(--coral); --glow-a: #4b8ef5; --glow-b: #35c46a; }
+.wr-lavender { --accent: var(--lavender); --glow-a: #5b3cd6; --glow-b: #9bd94f; }
+.wr-white { --accent: #ffffff; --glow-a: #e8503a; --glow-b: #4b8ef5; }
+
+// Type ------------------------------------------------------------------------
+
+.wr-display {
+  font-family: var(--display);
+  font-weight: 900;
+  font-size: calc(var(--col) * 0.066);
+  line-height: 1.08;
+  letter-spacing: -0.015em;
+}
+
+.wr-big {
+  font-family: var(--display);
+  font-weight: 900;
+  font-size: calc(var(--col) * 0.2);
+  line-height: 1;
+  letter-spacing: -0.03em;
+  text-shadow: 0 0 28px color-mix(in srgb, var(--accent) 40%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+
+// A count sized to its number of characters, so long counts still fit.
+.wr-big .wr-count {
+  font-size: min(calc(var(--col) * 0.2), calc(var(--col) * 1.1 / var(--chars)));
+}
+
+.wr-body {
+  font-size: calc(var(--col) * 0.047);
+  line-height: 1.3;
+}
+
+.wr-small {
+  font-size: calc(var(--col) * 0.032);
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.wr-white-text {
+  color: #ffffff;
+}
+
+// Chrome ----------------------------------------------------------------------
+
+.wr-chrome {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--col);
+  z-index: 50;
+  pointer-events: none;
+}
+
+.wr-progress {
+  height: 4px;
+  margin: 12px 18px 0;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+
+  span {
+    display: block;
+    height: 100%;
+    width: 0;
+    background: #ffffff;
+    border-radius: 2px;
+  }
+}
+
+.wr-next {
+  position: fixed;
+  bottom: 1.4rem;
+  left: calc(50% - var(--col) / 2 + 1.1rem);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.95rem;
+  cursor: pointer;
+  transition: opacity 0.3s;
+
+  svg {
+    width: 52px;
+    height: 52px;
+    padding: 14px;
+    border-radius: 50%;
+    background: rgba(40, 40, 40, 0.7);
+    backdrop-filter: blur(10px);
+  }
+
+  &:focus-visible svg {
+    outline: 2px solid #ffffff;
+    outline-offset: 3px;
+  }
+
+  &.wr-hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+// Entrances -------------------------------------------------------------------
+
+.wr-js .wcard .wr-in {
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.7s ease, transform 0.7s ease;
+}
+
+.wr-js .wcard.is-in .wr-in {
+  opacity: 1;
+  transform: none;
+}
+
+@for $i from 1 through 6 {
+  .wr-js .wcard.is-in .wr-in:nth-child(#{$i}) {
+    transition-delay: #{0.12 * $i}s;
+  }
+}
+
+// Card 1 ----------------------------------------------------------------------
+
+.wr-swipe {
+  margin-top: 2.5rem;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: calc(var(--col) * 0.05);
+
+  svg {
+    display: block;
+    width: 3rem;
+    height: 3rem;
+    margin: 0 auto 0.6rem;
+    animation: wr-bob 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes wr-bob {
+  0%, 100% { transform: translateY(6px); }
+  50% { transform: translateY(-6px); }
+}
+
+// Card 6: the quiz -------------------------------------------------------------
+
+.wr-quiz {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  width: 100%;
+  margin-top: 0.8rem;
+
+  button {
+    width: 100%;
+    padding: 0.75rem 1rem;
+    border: 2px solid var(--accent);
+    border-radius: 999px;
+    background: rgba(18, 18, 18, 0.85);
+    color: var(--accent);
+    font-family: var(--display);
+    font-weight: 900;
+    font-size: calc(var(--col) * 0.05);
+    cursor: pointer;
+    transition: background 0.25s, color 0.25s;
+  }
+
+  button[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--ink);
+  }
+
+  button:disabled {
+    cursor: default;
+  }
+}
+
+.wr-answer {
+  min-height: 3.2em;
+  font-weight: 700;
+}
+
+.wr-answer:empty {
+  visibility: hidden;
+}
+
+// Card 8: top five --------------------------------------------------------------
+
+.wr-top {
+  list-style: none;
+  width: 100%;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  text-align: left;
+  counter-reset: wr-rank;
+
+  li {
+    counter-increment: wr-rank;
+    display: flex;
+    align-items: baseline;
+    gap: 0.8rem;
+    padding: 0.85rem 0.2rem;
+    border-bottom: 2px solid var(--accent);
+    font-family: var(--display);
+    font-weight: 900;
+    font-size: calc(var(--col) * 0.052);
+    line-height: 1.1;
+
+    &::before {
+      content: counter(wr-rank);
+      font-family: "Source Sans 3", sans-serif;
+      font-weight: 400;
+      min-width: 1.1em;
+    }
+  }
+
+  li:first-child {
+    color: #ffffff;
+    font-size: calc(var(--col) * 0.06);
+    border-top: 2px solid #ffffff;
+    border-bottom-color: #ffffff;
+  }
+}
+
+// Card 11: the twin -------------------------------------------------------------
+
+.wr-twin-icon {
+  width: calc(var(--col) * 0.3);
+  height: auto;
+}
+
+.wr-twin-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem 0.8rem;
+  width: 100%;
+
+  .wr-label {
+    color: #ffffff;
+    font-size: calc(var(--col) * 0.034);
+  }
+
+  .wr-value {
+    font-family: var(--display);
+    font-weight: 900;
+    font-size: calc(var(--col) * 0.05);
+    line-height: 1.1;
+  }
+}
+
+.wr-globe {
+  position: absolute;
+  left: -10%;
+  bottom: -62%;
+  width: 120%;
+  aspect-ratio: 1;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 30%,
+    #bff3f7 0, #4b8ef5 22%, #5b3cd6 40%, #e8503a 52%, transparent 66%);
+  filter: blur(8px);
+  opacity: 0.85;
+}
+
+// Card 12 ---------------------------------------------------------------------
+
+.wr-button {
+  display: inline-block;
+  margin-top: 0.6rem;
+  padding: 0.85rem 1.6rem;
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--ink) !important;
+  font-weight: 700;
+  font-size: calc(var(--col) * 0.045);
+  text-decoration: none;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--accent);
+  }
+}
+
+.wr-signature {
+  width: calc(var(--col) * 0.22);
+  height: auto;
+  margin-top: 1.4rem;
+}
+
+// Reduced motion ------------------------------------------------------------------
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .wr-bg span,
+  .wcard::before,
+  .wcard::after,
+  .wr-swipe svg {
+    animation: none;
+  }
+
+  .wr-js .wcard .wr-in {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}

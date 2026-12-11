@@ -1,0 +1,570 @@
+---
+title: "CanadaLoginfy Wrapped 2026"
+author: "EDCP Data and Research Team"  # colin.douglas@cds-snc.ca
+date: "2026-12-28"
+params:
+  edition: 14
+  ga_page_title: "CanadaLogin Signal Check #14: CanadaLoginfy Wrapped"
+format:
+  html:
+    embed-resources: true
+    page-layout: custom
+    theme: [cosmo, _fonts.scss, _wrapped.scss]   # _wrapped.scss: this edition only
+    toc: false
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+# A year-in-review edition, styled after a music-streaming "Wrapped". Queries
+# are frozen to launch (April 22, 2026) through `period_end`.
+source("../R/connection.R")
+source("../R/publishing.R")
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(dbplyr)
+  library(glue)
+  library(scales)
+})
+
+con <- connect_athena()
+
+year_start <- as.Date("2026-04-22")
+# Set to 2026-12-27 and re-render on publication day.
+period_end <- as.Date("2026-12-10")
+
+# Card 6 compares passkey share in the first full month after passkeys went
+# public (2026-07-06) with the month of the period end.
+passkey_before_month <- "2026-07"
+passkey_after_month <- format(period_end, "%Y-%m")
+
+# GCKey, the older half of ECM, went live in September 2012.
+gckey_launch <- as.Date("2012-09-01")
+
+edcp_slack_url <- "https://gcdigital.slack.com/archives/C0A6S9F7KV4"
+
+# Public services, one row per IBM Verify application ID, with the operator
+# and the day each launched.
+public_services <- tbl(con, in_schema("rp", "alias")) |>
+  inner_join(tbl(con, in_schema("rp", "service")), by = "rp_id") |>
+  filter(!is_internal) |>
+  distinct(applicationid = alias, service_name_en, operator, launch_date)
+
+# Cards 2, 4 and 9 -------------------------------------------------------------
+#
+# Successful SSO events to a public service from its launch day, as in the
+# cookbook's multi-service-users recipe. Bot sign-ups never reach a service,
+# so counting these users leaves them out.
+partner_events <- tbl(
+  con, in_schema("ibm_verify_events_raw", "application_usage")
+) |>
+  filter(
+    year == "2026", result == "success",
+    !is.na(userid), !userid %in% c("", "UNKNOWN")
+  ) |>
+  mutate(et_time = sql(paste(
+    "with_timezone(CAST(substr(time, 1, 19) AS timestamp), 'UTC')",
+    "AT TIME ZONE 'America/Toronto'"
+  ))) |>
+  mutate(et_day = sql("date(et_time)")) |>
+  inner_join(public_services, by = "applicationid") |>
+  filter(et_day >= as.Date(launch_date), et_day <= period_end)
+
+first_sign_in <- partner_events |>
+  slice_min(time, n = 1, with_ties = FALSE) |>
+  transmute(
+    et_time = sql("format_datetime(et_time, 'yyyy-MM-dd HH:mm')"),
+    service_name_en, operator
+  ) |>
+  collect() |>
+  mutate(et_time = as.POSIXct(et_time, format = "%Y-%m-%d %H:%M"))
+
+total_users <- partner_events |>
+  summarise(users = n_distinct(userid)) |>
+  pull(users) |>
+  as.double()
+
+biggest_day <- partner_events |>
+  group_by(et_day) |>
+  summarise(users = n_distinct(userid), .groups = "drop") |>
+  slice_max(users, n = 1, with_ties = FALSE) |>
+  collect() |>
+  mutate(et_day = as.Date(et_day), users = as.double(users))
+
+biggest_day_top_service <- partner_events |>
+  filter(et_day == as.Date(!!format(biggest_day$et_day))) |>
+  group_by(service_name_en) |>
+  summarise(users = n_distinct(userid), .groups = "drop") |>
+  slice_max(users, n = 1, with_ties = FALSE) |>
+  pull(service_name_en)
+
+# Cards 5, 7 and 8 -------------------------------------------------------------
+#
+# SSO events by public service (cookbook: sign-ins-by-application, by service),
+# counting successful events only: total_logins also holds failed handoffs, a
+# quarter of the year's events.
+latest_names <- tbl(
+  con, in_schema("ibm_verify_events_transformed", "events_application_mapping")
+) |>
+  filter(date == max(date, na.rm = TRUE)) |>
+  select(application_id, application_name)
+
+services <- tbl(con, in_schema("rp", "alias")) |>
+  inner_join(tbl(con, in_schema("rp", "service")), by = "rp_id") |>
+  distinct(application_id = alias, service_name_en, is_internal)
+
+sso_by_service <- tbl(
+  con, in_schema("ibm_verify_events_transformed", "events_app_login_counts")
+) |>
+  filter(
+    as.Date(from_date) >= year_start,
+    as.Date(from_date) <= period_end,
+    application_id != "UNKNOWN"
+  ) |>
+  left_join(services, by = "application_id") |>
+  select(-application_name) |>
+  left_join(latest_names, by = "application_id") |>
+  filter(!coalesce(is_internal, FALSE)) |>
+  mutate(service = coalesce(service_name_en, application_name)) |>
+  group_by(service) |>
+  summarise(
+    sso_events = sum(successful_logins, na.rm = TRUE), .groups = "drop"
+  ) |>
+  collect() |>
+  mutate(sso_events = as.double(sso_events)) |>
+  filter(sso_events > 0) |>
+  arrange(desc(sso_events))
+
+total_sso_events <- sum(sso_by_service$sso_events)
+top_services <- head(sso_by_service$service, 5)
+
+# Card 6 -----------------------------------------------------------------------
+#
+# Passkey share of sign-in second factors (cookbook:
+# sign-in-mfa-activity-by-factor), for the two months compared.
+passkey_share <- tbl(
+  con, in_schema("ibm_verify_events_transformed", "events_mfa_activity")
+) |>
+  mutate(month = substr(from_date, 1L, 7L)) |>
+  filter(
+    month %in% c(passkey_before_month, passkey_after_month),
+    as.Date(from_date) <= period_end,
+    mfa_type %in% c("sms_otp", "voice_otp", "fido2"),
+    result == "sent" |
+      (result %in% c("success", "failure") & mfa_type == "fido2")
+  ) |>
+  group_by(month) |>
+  summarise(
+    passkeys = sum(if_else(mfa_type == "fido2", count, 0L), na.rm = TRUE),
+    challenges = sum(count, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  collect() |>
+  mutate(share = as.double(passkeys) / as.double(challenges))
+
+passkey_before <- passkey_share$share[passkey_share$month == passkey_before_month]
+passkey_after <- passkey_share$share[passkey_share$month == passkey_after_month]
+
+# The quiz answer, judged on the whole percentages the card shows.
+passkey_answer <- case_when(
+  round(passkey_after * 100) > round(passkey_before * 100) ~ "higher",
+  round(passkey_after * 100) < round(passkey_before * 100) ~ "lower",
+  TRUE ~ "same"
+)
+passkey_answer_text <- c(
+  higher = "Higher", lower = "Lower", same = "The same"
+)[[passkey_answer]]
+
+# Card 11 ----------------------------------------------------------------------
+#
+# ECM's FY25-26 size, and the share of it replaced by the period end (cookbook:
+# legacy-volume-replaced).
+ecm_credentials <- DBI::dbGetQuery(
+  con, "SELECT sum(active_credentials) AS credentials FROM ecm.credential_baseline"
+)$credentials |>
+  as.double()
+
+ecm_replaced <- DBI::dbGetQuery(con, glue("
+  WITH mapped AS (
+      SELECT DISTINCT b.ecm_service, a.rp_id, b.active_credentials AS credentials
+      FROM ecm.credential_baseline b
+      JOIN rp.alias a ON a.alias = b.ecm_service
+  ),
+  parts AS (
+      SELECT ecm_service, part, max(part_share) AS part_share,
+             sum(max(part_share)) OVER (PARTITION BY ecm_service) AS total_share
+      FROM ecm.sic_split
+      GROUP BY ecm_service, part
+  ),
+  replacements AS (
+      SELECT ecm_service, ecm_service AS part, rp_id, credentials
+      FROM mapped
+      WHERE ecm_service NOT IN (SELECT ecm_service FROM ecm.sic_split)
+      UNION ALL
+      SELECT s.ecm_service, s.part, s.rp_id,
+             m.credentials * p.part_share / p.total_share AS credentials
+      FROM ecm.sic_split s
+      JOIN parts p ON p.ecm_service = s.ecm_service AND p.part = s.part
+      JOIN (SELECT DISTINCT ecm_service, credentials FROM mapped) m
+        ON m.ecm_service = s.ecm_service
+  ),
+  replaced AS (
+      SELECT r.ecm_service, r.part, max(r.credentials) AS credentials,
+             CASE WHEN count(*) = count(s.launch_date)
+                  THEN max(CAST(s.launch_date AS DATE)) END AS replaced_on
+      FROM replacements r
+      LEFT JOIN rp.service s ON s.rp_id = r.rp_id
+      GROUP BY r.ecm_service, r.part
+  )
+  SELECT coalesce(sum(r.credentials / t.credentials), 0) AS share_replaced
+  FROM replaced r
+  CROSS JOIN (
+      SELECT sum(active_credentials) AS credentials
+      FROM ecm.credential_baseline
+  ) t
+  WHERE r.replaced_on <= DATE '{period_end}'"))$share_replaced
+
+# Whole years from GCKey's launch to the period end.
+ecm_age <- as.integer(format(period_end, "%Y")) -
+  as.integer(format(gckey_launch, "%Y")) -
+  as.integer(format(period_end, "%m%d") < format(gckey_launch, "%m%d"))
+
+DBI::dbDisconnect(con)
+
+# Presentation -----------------------------------------------------------------
+
+# A count that animates up from zero. The final value is the element's text,
+# so it reads correctly without script, to screen readers, and in copy-paste.
+count_up <- function(x) {
+  sprintf(
+    '<span class="wr-count" data-value="%s" style="--chars: %d">%s</span>',
+    x, nchar(comma(x)), comma(x)
+  )
+}
+
+# "9:47 a.m.", Canadian Press style.
+format_clock <- function(t) {
+  h <- as.integer(format(t, "%H"))
+  sprintf("%d:%s\u00a0%s", (h - 1L) %% 12L + 1L, format(t, "%M"),
+          if (h < 12L) "a.m." else "p.m.")
+}
+```
+
+```{=html}
+<div class="wr-bg" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+<div class="wr-grain" aria-hidden="true"></div>
+<div class="wr-chrome">
+  <div class="wr-progress" aria-hidden="true"><span></span></div>
+</div>
+<button class="wr-next" type="button" aria-label="Next card">
+  <span>Next</span>
+  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#ffffff"
+       stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3v18M4 13l8 8 8-8"/>
+  </svg>
+</button>
+```
+
+::: {.wcard .wr-lavender data-track="card-01-intro"}
+::: {.wr-in .wr-display}
+Buckle up, CanadaLogin
+:::
+
+::: {.wr-in .wr-body}
+CanadaLoginfy Wrapped
+:::
+
+::: {.wr-in .wr-swipe}
+```{=html}
+<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#ffffff"
+     stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 21V3M4 11l8-8 8 8"/>
+</svg>
+```
+Swipe up for more
+:::
+
+::: {.wr-in .wr-small}
+CanadaLogin Signal Check #`r params$edition`, for all of 2026
+:::
+:::
+
+::: {.wcard .wr-coral data-track="card-02-first"}
+::: {.wr-in .wr-display}
+On `r format_long_date(as.Date(first_sign_in$et_time))` at
+`r format_clock(first_sign_in$et_time)`
+:::
+
+::: {.wr-in .wr-body}
+The first sign-in of 2026
+:::
+
+::: {.wr-in .wr-display}
+`r first_sign_in$service_name_en` by `r first_sign_in$operator`
+:::
+:::
+
+::: {.wcard .wr-lime data-track="card-03-tally"}
+::: {.wr-in .wr-display}
+Your users signed in a lot this year
+:::
+
+::: {.wr-in .wr-body}
+We kept a tally.
+:::
+:::
+
+::: {.wcard .wr-teal data-track="card-04-users"}
+::: {.wr-in .wr-display}
+Good job
+:::
+
+::: {.wr-in .wr-big}
+`r count_up(total_users)`
+:::
+
+::: {.wr-in .wr-display}
+users used CanadaLogin to sign in to a service
+:::
+:::
+
+::: {.wcard .wr-coral data-track="card-05-sso-events"}
+::: {.wr-in .wr-display}
+And they did it
+:::
+
+::: {.wr-in .wr-big}
+`r count_up(total_sso_events)`
+:::
+
+::: {.wr-in .wr-display}
+times
+:::
+:::
+
+::: {.wcard .wr-lavender data-track="card-06-quiz"}
+::: {.wr-in .wr-display}
+Your passkey share in July was
+:::
+
+::: {.wr-in .wr-big}
+`r percent(passkey_before, accuracy = 1)`
+:::
+
+::: {.wr-in .wr-small}
+Share of sign-in second steps done with a passkey.
+:::
+
+::: {.wr-in .wr-body}
+But what about December?
+:::
+
+```{=html}
+<div class="wr-in wr-quiz" data-answer="`r passkey_answer`">
+  <button type="button" data-guess="higher" aria-pressed="false">Higher</button>
+  <button type="button" data-guess="same" aria-pressed="false">The same</button>
+  <button type="button" data-guess="lower" aria-pressed="false">Lower</button>
+</div>
+<p class="wr-answer wr-body" aria-live="polite"
+   data-text="`r passkey_answer_text`! Passkeys were `r percent(passkey_after, accuracy = 1)` in December."></p>
+```
+:::
+
+::: {.wcard .wr-coral data-track="card-07-services"}
+::: {.wr-in .wr-display}
+Your users jumped between `r nrow(sso_by_service)` services
+:::
+
+::: {.wr-in .wr-body}
+Their thumbs must be sore.
+:::
+:::
+
+::: {.wcard .wr-coral data-track="card-08-top-services"}
+::: {.wr-in .wr-display}
+Your top services
+:::
+
+```{=html}
+<ol class="wr-in wr-top">
+`r paste0("<li>", htmltools::htmlEscape(top_services), "</li>", collapse = "\n")`
+</ol>
+```
+:::
+
+::: {.wcard .wr-lime data-track="card-09-biggest-day"}
+::: {.wr-in .wr-display}
+Your biggest day was `r format_long_date(biggest_day$et_day)`
+:::
+
+::: {.wr-in .wr-big}
+`r count_up(biggest_day$users)`
+:::
+
+::: {.wr-in .wr-display}
+users signed in to a service
+:::
+
+::: {.wr-in .wr-body}
+`r biggest_day_top_service` drew the biggest crowd.
+:::
+:::
+
+::: {.wcard .wr-lavender data-track="card-10-chemistry"}
+::: {.wr-in .wr-display}
+You and your users had chemistry
+:::
+
+::: {.wr-in .wr-body}
+So, who's your twin?
+:::
+:::
+
+::: {.wcard .wr-lime data-track="card-11-twin"}
+```{=html}
+<svg class="wr-in wr-twin-icon" viewBox="0 0 100 100" aria-hidden="true">
+  <defs>
+    <linearGradient id="wr-ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a99ff5"/>
+      <stop offset="0.5" stop-color="#f6877b"/>
+      <stop offset="1" stop-color="#4fd1c5"/>
+    </linearGradient>
+  </defs>
+  <circle cx="50" cy="50" r="46" fill="none" stroke="url(#wr-ring)" stroke-width="5"/>
+  <g fill="none" stroke="#cdf564" stroke-width="3" stroke-linecap="round">
+    <circle cx="39" cy="50" r="20"/>
+    <circle cx="61" cy="50" r="20"/>
+    <circle cx="31" cy="46" r="0.6"/><circle cx="38" cy="46" r="0.6"/>
+    <circle cx="62" cy="46" r="0.6"/><circle cx="69" cy="46" r="0.6"/>
+    <path d="M29 55 q5.5 5 11 0"/>
+    <path d="M60 55 q5.5 5 11 0"/>
+    <path d="M47 50 v-3 a3 3 0 0 1 6 0 v3"/>
+  </g>
+  <rect x="45.5" y="50" width="9" height="7.5" rx="1.5" fill="#cdf564"/>
+</svg>
+```
+
+::: {.wr-in .wr-display}
+My CIAM Twin
+:::
+
+::: {.wr-in}
+[Located close to:]{.wr-small .wr-white-text}\
+[Ottawa, Canada]{.wr-display}
+:::
+
+```{=html}
+<div class="wr-in wr-twin-grid">
+  <div><div class="wr-label">Age</div><div class="wr-value">`r ecm_age`</div></div>
+  <div><div class="wr-label">Star sign</div><div class="wr-value">Gemini</div></div>
+  <div><div class="wr-label">Active credentials</div>
+    <div class="wr-value">`r number(ecm_credentials / 1e6, accuracy = 0.1)` million</div></div>
+  <div><div class="wr-label">Launched</div>
+    <div class="wr-value">`r format(gckey_launch, "%B %Y")`</div></div>
+</div>
+```
+
+::: {.wr-in .wr-body}
+This year, CanadaLogin replaced **`r percent(ecm_replaced, accuracy = 0.1)`**
+of your twin's volume. Every twin needs a head start.
+:::
+
+```{=html}
+<div class="wr-globe" aria-hidden="true"></div>
+```
+:::
+
+::: {.wcard .wr-white data-track="card-12-tada"}
+::: {.wr-in .wr-display}
+Tada, all your numbers in one place
+:::
+
+::: {.wr-in .wr-body}
+Questions, or want the details? Find us in #edcp-data-and-research.
+:::
+
+::: {.wr-in}
+[Open #edcp-data-and-research](`r edcp_slack_url`){.wr-button}
+:::
+
+::: {.wr-in .wr-small}
+Made by the EDCP Data and Research Team. Counts run from launch on
+`r format_long_date(year_start)` to `r format_long_date(period_end)`.
+
+![](../img/cds-snc.png){.wr-signature fig-alt="Canadian Digital Service"}
+:::
+:::
+
+```{=html}
+<script>
+(function () {
+  var root = document.documentElement;
+  root.classList.add("wr-js");
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var cards = Array.prototype.slice.call(document.querySelectorAll(".wcard"));
+  var next = document.querySelector(".wr-next");
+  var bar = document.querySelector(".wr-progress span");
+
+  // Count a number up from zero, once, when its card arrives.
+  function countUp(el) {
+    if (el.dataset.done) return;
+    el.dataset.done = "1";
+    if (still) return;
+    var target = Number(el.dataset.value), start = null, ms = 1400;
+    var fmt = new Intl.NumberFormat("en-CA");
+    function step(t) {
+      if (start === null) start = t;
+      var p = Math.min(1, (t - start) / ms);
+      el.textContent = fmt.format(Math.round(target * (1 - Math.pow(1 - p, 3))));
+      if (p < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+
+  var current = 0;
+  var observer = new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      e.target.classList.add("is-in");
+      current = cards.indexOf(e.target);
+      next.classList.toggle("wr-hidden", current === cards.length - 1);
+      e.target.querySelectorAll(".wr-count").forEach(countUp);
+    });
+  }, { threshold: 0.55 });
+  cards.forEach(function (c) { observer.observe(c); });
+
+  next.addEventListener("click", function () {
+    var target = cards[Math.min(current + 1, cards.length - 1)];
+    target.scrollIntoView({ behavior: still ? "auto" : "smooth" });
+  });
+
+  function progress() {
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    bar.style.width = (max > 0 ? (window.scrollY / max) * 100 : 0) + "%";
+  }
+  window.addEventListener("scroll", progress, { passive: true });
+  progress();
+
+  // The quiz: one guess, then the answer. Each guess sends a bare GA event,
+  // like the dwell-time milestones, so it needs no custom dimension.
+  var quiz = document.querySelector(".wr-quiz");
+  var answer = document.querySelector(".wr-answer");
+  quiz.addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b || quiz.dataset.guessed) return;
+    quiz.dataset.guessed = "1";
+    b.setAttribute("aria-pressed", "true");
+    quiz.querySelectorAll("button").forEach(function (x) { x.disabled = true; });
+    var right = b.dataset.guess === quiz.dataset.answer;
+    answer.textContent = (right ? "You got it. " : "Not quite. ") + answer.dataset.text;
+    if (typeof gtag === "function") gtag("event", "wrapped_quiz_" + b.dataset.guess);
+  });
+})();
+</script>
+```
+
+{{< include _analytics.qmd >}}
+
+{{< include _render-info.qmd >}}
