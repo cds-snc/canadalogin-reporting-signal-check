@@ -420,7 +420,8 @@ weeks. Some of the rise may come from the news
 coverage of
 [Digital Transformation Canada](https://www.canada.ca/en/shared-services/news/2026/11/government-of-canada-introduces-legislation-to-establish-digital-transformation-canada.html),
 the new federal organization for digital services, whose legislation was
-introduced in November.
+introduced in November. The Canadian Digital Service, the team behind
+CanadaLogin, will become part of it.
 
 ```{r gcdt-weekly}
 #| fig-height: 4
