@@ -1089,9 +1089,10 @@ dash_table(
 
 ## Launch-aligned SSO events
 
-Cumulative SSO events over each public service's first N days, where N is the
-newest service's age. Day 1 is the registry `launch_date`. The slope after the
-first few days separates a launch spike from traffic that holds.
+Cumulative successful SSO events (`app_login_counts.successful_logins`) over each
+public service's first N days, where N is the newest service's age. Day 1 is
+the registry `launch_date`. The slope after the first few days separates a
+launch spike from traffic that holds.
 
 ```{r launch-aligned-data}
 service_launches <- relying_parties |>
@@ -1110,7 +1111,7 @@ launch_aligned <- tbl(con, in_schema("ibm_verify_events_transformed", "events_ap
   transmute(
     application_id,
     day = as.Date(from_date),
-    sso_events = as.double(total_logins)
+    sso_events = as.double(successful_logins)
   ) |>
   collect() |>
   inner_join(relying_parties |> select(alias, service_name),
