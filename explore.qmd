@@ -812,8 +812,9 @@ dash_table(
 
 ## SSO events by public application
 
-Sum of `app_login_counts.total_logins`, public apps only. The bar is the period;
-the weekly trend since launch is the read to trust.
+Sum of `app_login_counts.successful_logins`, public apps only. Failed events
+are excluded, as in the cookbook recipe. The bar is the period; the weekly trend
+since launch is the read to trust.
 
 ```{r signins-data}
 # An unregistered ID keeps its latest name as its service, so totals add up.
@@ -832,10 +833,10 @@ signins_period <- tbl(con, in_schema("ibm_verify_events_transformed", "events_ap
   ) |>
   group_by(application_id) |>
   summarise(
-    total_logins = sum(as.double(total_logins), na.rm = TRUE),
+    sso_events = sum(as.double(successful_logins), na.rm = TRUE),
     .groups = "drop"
   ) |>
-  arrange(desc(total_logins)) |>
+  arrange(desc(sso_events)) |>
   collect() |>
   label_apps()
 
@@ -848,12 +849,12 @@ signins_weekly <- tbl(con, in_schema("ibm_verify_events_transformed", "events_ap
   transmute(
     application_id,
     day = as.Date(from_date),
-    total_logins = as.double(total_logins)
+    sso_events = as.double(successful_logins)
   ) |>
   collect() |>
   mutate(week_end = monday_of(day) + 6) |>
   group_by(application_id, week_end) |>
-  summarise(total_logins = sum(total_logins, na.rm = TRUE), .groups = "drop") |>
+  summarise(sso_events = sum(sso_events, na.rm = TRUE), .groups = "drop") |>
   label_apps() |>
   arrange(app_label, week_end)
 ```
@@ -868,11 +869,11 @@ signins_weekly <- tbl(con, in_schema("ibm_verify_events_transformed", "events_ap
 #|   count and coloured by service.
 ggplot(
   signins_period,
-  aes(total_logins, reorder(service_name, total_logins), fill = service_name)
+  aes(sso_events, reorder(service_name, sso_events), fill = service_name)
 ) +
   geom_col(width = 0.68) +
   geom_text(
-    aes(label = comma(total_logins)),
+    aes(label = comma(sso_events)),
     hjust = -0.15, size = 3.3, color = "grey25"
   ) +
   scale_fill_manual(values = palette_for(unique(signins_period$service_name),
@@ -896,11 +897,11 @@ ggplot(
 #| echo: false
 dash_table(
   signins_period |>
-    select(service_name, operator, total_logins, app_label),
+    select(service_name, operator, sso_events, app_label),
   columns = list(
     service_name = colDef(name = "Service", align = "left", minWidth = 130),
     operator = colDef(name = "Operator", align = "left", minWidth = 150),
-    total_logins = colDef(name = "SSO events", format = colFormat(separators = TRUE)),
+    sso_events = colDef(name = "SSO events", format = colFormat(separators = TRUE)),
     app_label = colDef(name = "Application", align = "left", minWidth = 170)
   )
 )
@@ -919,7 +920,7 @@ dash_table(
 #|   Line chart of weekly SSO events by public application from the April 2026
 #|   launch to the end of the reporting period, one line per service. Each
 #|   service keeps the same colour it has in every other chart on this page.
-ggplot(signins_weekly, aes(week_end, total_logins, color = service_name)) +
+ggplot(signins_weekly, aes(week_end, sso_events, color = service_name)) +
   geom_line(linewidth = 0.7) +
   geom_point(size = 1.4) +
   scale_color_manual(values = palette_for(unique(signins_weekly$service_name),
@@ -935,11 +936,11 @@ ggplot(signins_weekly, aes(week_end, total_logins, color = service_name)) +
 ```{r tbl-signins-trend}
 #| echo: false
 dash_table(
-  signins_weekly |> select(week_end, service_name, total_logins),
+  signins_weekly |> select(week_end, service_name, sso_events),
   columns = list(
     week_end = colDef(name = "Week ending", align = "left"),
     service_name = colDef(name = "Service", align = "left", minWidth = 130),
-    total_logins = colDef(name = "SSO events", format = colFormat(separators = TRUE))
+    sso_events = colDef(name = "SSO events", format = colFormat(separators = TRUE))
   )
 )
 ```
@@ -956,7 +957,7 @@ binned into "Other"; the table is the binned series as plotted.
 latest_signin_week <- max(signins_weekly$week_end)
 latest_totals <- signins_weekly |>
   filter(week_end == latest_signin_week) |>
-  mutate(share = total_logins / sum(total_logins, na.rm = TRUE))
+  mutate(share = sso_events / sum(sso_events, na.rm = TRUE))
 major_apps <- latest_totals$service_name[latest_totals$share >= 0.01]
 
 launch_order <- relying_parties |>
@@ -970,7 +971,7 @@ signins_stacked <- signins_weekly |>
   mutate(service_label = if_else(service_name %in% major_apps,
                                  service_name, "Other")) |>
   group_by(service_label, week_end) |>
-  summarise(total_logins = sum(total_logins, na.rm = TRUE), .groups = "drop") |>
+  summarise(sso_events = sum(sso_events, na.rm = TRUE), .groups = "drop") |>
   mutate(service_label = factor(service_label, levels = stack_levels)) |>
   arrange(week_end, service_label)
 ```
@@ -983,7 +984,7 @@ signins_stacked <- signins_weekly |>
 #|   Stacked bar chart of weekly SSO events by public application since launch.
 #|   Total height is all public SSO events for the week and each band is one
 #|   service's share, with low-traffic apps binned into a grey "Other" band.
-ggplot(signins_stacked, aes(week_end, total_logins, fill = service_label)) +
+ggplot(signins_stacked, aes(week_end, sso_events, fill = service_label)) +
   geom_col(position = position_stack(reverse = TRUE), width = 5.4) +
   scale_fill_manual(values = palette_for(stack_levels, app_colors)) +
   scale_y_continuous(labels = comma, limits = c(0, NA),
@@ -1004,7 +1005,7 @@ dash_table(
     service_label = colDef(name = "Service (binned)", align = "left",
                            minWidth = 140),
     week_end = colDef(name = "Week ending", align = "left"),
-    total_logins = colDef(name = "SSO events", format = colFormat(separators = TRUE))
+    sso_events = colDef(name = "SSO events", format = colFormat(separators = TRUE))
   )
 )
 ```
@@ -1088,9 +1089,10 @@ dash_table(
 
 ## Launch-aligned SSO events
 
-Cumulative SSO events over each public service's first N days, where N is the
-newest service's age. Day 1 is the registry `launch_date`. The slope after the
-first few days separates a launch spike from traffic that holds.
+Cumulative successful SSO events (`app_login_counts.successful_logins`) over each
+public service's first N days, where N is the newest service's age. Day 1 is
+the registry `launch_date`. The slope after the first few days separates a
+launch spike from traffic that holds.
 
 ```{r launch-aligned-data}
 service_launches <- relying_parties |>
@@ -1109,7 +1111,7 @@ launch_aligned <- tbl(con, in_schema("ibm_verify_events_transformed", "events_ap
   transmute(
     application_id,
     day = as.Date(from_date),
-    sso_events = as.double(total_logins)
+    sso_events = as.double(successful_logins)
   ) |>
   collect() |>
   inner_join(relying_parties |> select(alias, service_name),

@@ -81,8 +81,8 @@ hat on the cat, and snow when the cat pops up.
 </style>
 
 <div id="cat-egg" onclick="this.classList.remove('cat-visible')">
-  <div class="cat-caption">hang in there babe</div>
-  <img src="../img/cat-santa.png" alt="A graffiti drawing of a cat clinging to a ledge by its paws, in the style of the 'Hang in there' poster, wearing a red Santa hat and captioned 'hang in there babe'.">
+  <div class="cat-caption">ho ho ho</div>
+  <img src="../img/cat-santa.png" alt="A graffiti drawing of a cat clinging to a ledge by its paws, in the style of the 'Hang in there' poster, wearing a red Santa hat and captioned 'ho ho ho'.">
 </div>
 
 <img id="holiday-lights" src="../img/holiday-lights.png" alt="" aria-hidden="true">

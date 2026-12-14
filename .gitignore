@@ -27,3 +27,6 @@ data/*
 Icon?
 
 style-guide.md
+
+/.quarto/
+**/*.quarto_ipynb
