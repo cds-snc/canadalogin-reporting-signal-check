@@ -229,14 +229,25 @@ CanadaLoginfy Wrapped
 2026 was our first year. Here's how it went.
 :::
 
-::: {.wr-in .wr-swipe}
+::: {.wr-in}
 ```{=html}
-<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#ffffff"
-     stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M12 21V3M4 11l8-8 8 8"/>
-</svg>
+<button class="wr-swipe" type="button">
+  <span class="wr-for-touch">
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#ffffff"
+         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 21V3M4 11l8-8 8 8"/>
+    </svg>
+    Swipe up for more
+  </span>
+  <span class="wr-for-mouse">
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#ffffff"
+         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3v18M4 13l8 8 8-8"/>
+    </svg>
+    Click or scroll for more
+  </span>
+</button>
 ```
-Swipe up for more
 :::
 
 ::: {.wr-in .wr-small}
@@ -487,9 +498,40 @@ Counts run from launch on
   }, { threshold: 0.55 });
   cards.forEach(function (c) { observer.observe(c); });
 
-  next.addEventListener("click", function () {
-    cards[Math.min(current + 1, cards.length - 1)].scrollIntoView();
+  function move(by) {
+    var to = Math.max(0, Math.min(current + by, cards.length - 1));
+    cards[to].scrollIntoView();
+  }
+  next.addEventListener("click", function () { move(1); });
+  document.querySelector(".wr-swipe").addEventListener("click", function () { move(1); });
+
+  // Left and right change cards. The browser already scrolls on up and down.
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    move(e.key === "ArrowRight" ? 1 : -1);
   });
+
+  // One wheel gesture moves one card, because a mouse wheel's small steps would
+  // otherwise snap back. A card taller than the window scrolls to its edge first.
+  var wheelAt = 0, wheelSum = 0, wheelDone = false;
+  window.addEventListener("wheel", function (e) {
+    if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    if (e.timeStamp - wheelAt > 250) { wheelSum = 0; wheelDone = false; }
+    wheelAt = e.timeStamp;
+    var box = cards[current].getBoundingClientRect();
+    var tall = box.height > window.innerHeight + 1;
+    if (tall && (e.deltaY > 0 ? box.bottom > window.innerHeight + 1 : box.top < -1)) {
+      wheelDone = true;
+      return;
+    }
+    e.preventDefault();
+    wheelSum += e.deltaMode === 0 ? e.deltaY : e.deltaY * 40;
+    if (wheelDone || Math.abs(wheelSum) < 30) return;
+    wheelDone = true;
+    move(wheelSum > 0 ? 1 : -1);
+  }, { passive: false });
 
   function progress() {
     var max = document.documentElement.scrollHeight - window.innerHeight;

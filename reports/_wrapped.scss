@@ -318,6 +318,10 @@ main.content {
 
 .wr-swipe {
   margin-top: 2.5rem;
+  padding: 0.5rem 1rem;
+  border: 0;
+  background: none;
+  cursor: pointer;
   color: #ffffff;
   font-weight: 700;
   font-size: calc(var(--col) * 0.05);
@@ -328,6 +332,27 @@ main.content {
     height: 3rem;
     margin: 0 auto 0.6rem;
     animation: wr-bob 1.6s ease-in-out infinite;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 3px;
+    border-radius: 8px;
+  }
+}
+
+// The prompt names the gesture that works: swipe on touch, click with a mouse.
+.wr-for-mouse {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .wr-for-touch {
+    display: none;
+  }
+
+  .wr-for-mouse {
+    display: block;
   }
 }
 
