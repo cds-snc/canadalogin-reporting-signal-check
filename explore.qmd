@@ -812,8 +812,9 @@ dash_table(
 
 ## SSO events by public application
 
-Sum of `app_login_counts.total_logins`, public apps only. The bar is the period;
-the weekly trend since launch is the read to trust.
+Sum of `app_login_counts.successful_logins`, public apps only. Failed events
+are excluded, as in the cookbook recipe. The bar is the period; the weekly trend
+since launch is the read to trust.
 
 ```{r signins-data}
 # An unregistered ID keeps its latest name as its service, so totals add up.
@@ -832,10 +833,10 @@ signins_period <- tbl(con, in_schema("ibm_verify_events_transformed", "events_ap
   ) |>
   group_by(application_id) |>
   summarise(
-    total_logins = sum(as.double(total_logins), na.rm = TRUE),
+    sso_events = sum(as.double(successful_logins), na.rm = TRUE),
     .groups = "drop"
   ) |>
-  arrange(desc(total_logins)) |>
+  arrange(desc(sso_events)) |>
   collect() |>
   label_apps()
 
@@ -848,12 +849,12 @@ signins_weekly <- tbl(con, in_schema("ibm_verify_events_transformed", "events_ap
   transmute(
     application_id,
     day = as.Date(from_date),
-    total_logins = as.double(total_logins)
+    sso_events = as.double(successful_logins)
   ) |>
   collect() |>
   mutate(week_end = monday_of(day) + 6) |>
   group_by(application_id, week_end) |>
-  summarise(total_logins = sum(total_logins, na.rm = TRUE), .groups = "drop") |>
+  summarise(sso_events = sum(sso_events, na.rm = TRUE), .groups = "drop") |>
   label_apps() |>
   arrange(app_label, week_end)
 ```
@@ -868,11 +869,11 @@ signins_weekly <- tbl(con, in_schema("ibm_verify_events_transformed", "events_ap
 #|   count and coloured by service.
 ggplot(
   signins_period,
-  aes(total_logins, reorder(service_name, total_logins), fill = service_name)
+  aes(sso_events, reorder(service_name, sso_events), fill = service_name)
 ) +
   geom_col(width = 0.68) +
   geom_text(
-    aes(label = comma(total_logins)),
+    aes(label = comma(sso_events)),
     hjust = -0.15, size = 3.3, color = "grey25"
   ) +
   scale_fill_manual(values = palette_for(unique(signins_period$service_name),
@@ -896,11 +897,11 @@ ggplot(
 #| echo: false
 dash_table(
   signins_period |>
-    select(service_name, operator, total_logins, app_label),
+    select(service_name, operator, sso_events, app_label),
   columns = list(
     service_name = colDef(name = "Service", align = "left", minWidth = 130),
     operator = colDef(name = "Operator", align = "left", minWidth = 150),
-    total_logins = colDef(name = "SSO events", format = colFormat(separators = TRUE)),
+    sso_events = colDef(name = "SSO events", format = colFormat(separators = TRUE)),
     app_label = colDef(name = "Application", align = "left", minWidth = 170)
   )
 )
@@ -919,7 +920,7 @@ dash_table(
 #|   Line chart of weekly SSO events by public application from the April 2026
 #|   launch to the end of the reporting period, one line per service. Each
 #|   service keeps the same colour it has in every other chart on this page.
-ggplot(signins_weekly, aes(week_end, total_logins, color = service_name)) +
+ggplot(signins_weekly, aes(week_end, sso_events, color = service_name)) +
   geom_line(linewidth = 0.7) +
   geom_point(size = 1.4) +
   scale_color_manual(values = palette_for(unique(signins_weekly$service_name),
@@ -935,11 +936,11 @@ ggplot(signins_weekly, aes(week_end, total_logins, color = service_name)) +
 ```{r tbl-signins-trend}
 #| echo: false
 dash_table(
-  signins_weekly |> select(week_end, service_name, total_logins),
+  signins_weekly |> select(week_end, service_name, sso_events),
   columns = list(
     week_end = colDef(name = "Week ending", align = "left"),
     service_name = colDef(name = "Service", align = "left", minWidth = 130),
-    total_logins = colDef(name = "SSO events", format = colFormat(separators = TRUE))
+    sso_events = colDef(name = "SSO events", format = colFormat(separators = TRUE))
   )
 )
 ```
@@ -956,7 +957,7 @@ binned into "Other"; the table is the binned series as plotted.
 latest_signin_week <- max(signins_weekly$week_end)
 latest_totals <- signins_weekly |>
   filter(week_end == latest_signin_week) |>
-  mutate(share = total_logins / sum(total_logins, na.rm = TRUE))
+  mutate(share = sso_events / sum(sso_events, na.rm = TRUE))
 major_apps <- latest_totals$service_name[latest_totals$share >= 0.01]
 
 launch_order <- relying_parties |>
@@ -970,7 +971,7 @@ signins_stacked <- signins_weekly |>
   mutate(service_label = if_else(service_name %in% major_apps,
                                  service_name, "Other")) |>
   group_by(service_label, week_end) |>
-  summarise(total_logins = sum(total_logins, na.rm = TRUE), .groups = "drop") |>
+  summarise(sso_events = sum(sso_events, na.rm = TRUE), .groups = "drop") |>
   mutate(service_label = factor(service_label, levels = stack_levels)) |>
   arrange(week_end, service_label)
 ```
@@ -983,7 +984,7 @@ signins_stacked <- signins_weekly |>
 #|   Stacked bar chart of weekly SSO events by public application since launch.
 #|   Total height is all public SSO events for the week and each band is one
 #|   service's share, with low-traffic apps binned into a grey "Other" band.
-ggplot(signins_stacked, aes(week_end, total_logins, fill = service_label)) +
+ggplot(signins_stacked, aes(week_end, sso_events, fill = service_label)) +
   geom_col(position = position_stack(reverse = TRUE), width = 5.4) +
   scale_fill_manual(values = palette_for(stack_levels, app_colors)) +
   scale_y_continuous(labels = comma, limits = c(0, NA),
@@ -1004,7 +1005,7 @@ dash_table(
     service_label = colDef(name = "Service (binned)", align = "left",
                            minWidth = 140),
     week_end = colDef(name = "Week ending", align = "left"),
-    total_logins = colDef(name = "SSO events", format = colFormat(separators = TRUE))
+    sso_events = colDef(name = "SSO events", format = colFormat(separators = TRUE))
   )
 )
 ```
@@ -1088,9 +1089,10 @@ dash_table(
 
 ## Launch-aligned SSO events
 
-Cumulative SSO events over each public service's first N days, where N is the
-newest service's age. Day 1 is the registry `launch_date`. The slope after the
-first few days separates a launch spike from traffic that holds.
+Cumulative successful SSO events (`app_login_counts.successful_logins`) over each
+public service's first N days, where N is the newest service's age. Day 1 is
+the registry `launch_date`. The slope after the first few days separates a
+launch spike from traffic that holds.
 
 ```{r launch-aligned-data}
 service_launches <- relying_parties |>
@@ -1109,7 +1111,7 @@ launch_aligned <- tbl(con, in_schema("ibm_verify_events_transformed", "events_ap
   transmute(
     application_id,
     day = as.Date(from_date),
-    sso_events = as.double(total_logins)
+    sso_events = as.double(successful_logins)
   ) |>
   collect() |>
   inner_join(relying_parties |> select(alias, service_name),
@@ -2877,184 +2879,6 @@ dash_table(
                          format = colFormat(percent = TRUE, digits = 1))
   )
 )
-```
-:::
-:::
-:::
-
-# Year in review {#sec-year}
-
-Every number for a year-in-review card, from launch through the period end.
-Users and the biggest day count only users who reached a public service: bot
-sign-ups never get that far. The 2026-09-09 peak is real, a GC Digital Talent
-spike.
-
-```{r year-data}
-year_start <- as.Date("2026-04-22")
-
-public_services <- tbl(con, in_schema("rp", "alias")) |>
-  inner_join(tbl(con, in_schema("rp", "service")), by = "rp_id") |>
-  filter(!is_internal) |>
-  distinct(applicationid = alias, service_name_en, launch_date)
-
-# Successful SSO events to a public service from its launch day, as in the
-# cookbook's multi-service-users recipe.
-year_events <- tbl(con, in_schema("ibm_verify_events_raw", "application_usage")) |>
-  filter(result == "success", !is.na(userid), !userid %in% c("", "UNKNOWN")) |>
-  mutate(et_time = sql(paste(
-    "with_timezone(CAST(substr(time, 1, 19) AS timestamp), 'UTC')",
-    "AT TIME ZONE 'America/Toronto'"
-  ))) |>
-  mutate(et_day = sql("date(et_time)")) |>
-  inner_join(public_services, by = "applicationid") |>
-  filter(et_day >= as.Date(launch_date), et_day <= period_end)
-
-year_users <- year_events |>
-  summarise(users = n_distinct(userid)) |>
-  pull(users)
-
-year_first <- year_events |>
-  slice_min(time, n = 1, with_ties = FALSE) |>
-  transmute(et_time = as.character(et_time), service_name_en) |>
-  collect()
-
-year_biggest_days <- year_events |>
-  group_by(et_day) |>
-  summarise(users = n_distinct(userid), .groups = "drop") |>
-  slice_max(users, n = 5) |>
-  collect() |>
-  arrange(desc(users))
-
-# SSO events by public service (cookbook: sign-ins-by-application, by service).
-year_sso_by_service <- tbl(
-  con, in_schema("ibm_verify_events_transformed", "events_app_login_counts")
-) |>
-  filter(
-    as.Date(from_date) >= year_start, as.Date(from_date) <= period_end,
-    !application_id %in% !!excluded_app_ids
-  ) |>
-  group_by(application_id) |>
-  summarise(sso_events = sum(total_logins, na.rm = TRUE), .groups = "drop") |>
-  collect() |>
-  left_join(select(relying_parties, alias, service_name),
-            by = c("application_id" = "alias")) |>
-  left_join(app_labels, by = "application_id") |>
-  mutate(service = coalesce(service_name, app_label)) |>
-  group_by(service) |>
-  summarise(sso_events = sum(as.double(sso_events)), .groups = "drop") |>
-  arrange(desc(sso_events))
-
-# Passkey share of sign-in second factors by month (cookbook:
-# sign-in-mfa-activity-by-factor).
-year_passkey_share <- tbl(
-  con, in_schema("ibm_verify_events_transformed", "events_mfa_activity")
-) |>
-  filter(
-    as.Date(from_date) >= year_start, as.Date(from_date) <= period_end,
-    mfa_type %in% c("sms_otp", "voice_otp", "fido2"),
-    result == "sent" |
-      (result %in% c("success", "failure") & mfa_type == "fido2")
-  ) |>
-  group_by(month = substr(from_date, 1L, 7L)) |>
-  summarise(
-    passkeys = sum(if_else(mfa_type == "fido2", count, 0L), na.rm = TRUE),
-    challenges = sum(count, na.rm = TRUE),
-    .groups = "drop"
-  ) |>
-  collect() |>
-  mutate(passkey_share = as.double(passkeys) / as.double(challenges)) |>
-  arrange(month)
-
-# ECM's size, and the share of it replaced by the period end (cookbook:
-# legacy-volume-replaced).
-year_ecm <- DBI::dbGetQuery(con, "
-  SELECT count(*) AS applications, sum(active_credentials) AS credentials
-  FROM ecm.credential_baseline")
-
-year_ecm_replaced <- DBI::dbGetQuery(con, glue("
-  WITH mapped AS (
-      SELECT DISTINCT b.ecm_service, a.rp_id, b.active_credentials AS credentials
-      FROM ecm.credential_baseline b
-      JOIN rp.alias a ON a.alias = b.ecm_service
-  ),
-  parts AS (
-      SELECT ecm_service, part, max(part_share) AS part_share,
-             sum(max(part_share)) OVER (PARTITION BY ecm_service) AS total_share
-      FROM ecm.sic_split
-      GROUP BY ecm_service, part
-  ),
-  replacements AS (
-      SELECT ecm_service, ecm_service AS part, rp_id, credentials
-      FROM mapped
-      WHERE ecm_service NOT IN (SELECT ecm_service FROM ecm.sic_split)
-      UNION ALL
-      SELECT s.ecm_service, s.part, s.rp_id,
-             m.credentials * p.part_share / p.total_share AS credentials
-      FROM ecm.sic_split s
-      JOIN parts p ON p.ecm_service = s.ecm_service AND p.part = s.part
-      JOIN (SELECT DISTINCT ecm_service, credentials FROM mapped) m
-        ON m.ecm_service = s.ecm_service
-  ),
-  replaced AS (
-      SELECT r.ecm_service, r.part, max(r.credentials) AS credentials,
-             CASE WHEN count(*) = count(s.launch_date)
-                  THEN max(CAST(s.launch_date AS DATE)) END AS replaced_on
-      FROM replacements r
-      LEFT JOIN rp.service s ON s.rp_id = r.rp_id
-      GROUP BY r.ecm_service, r.part
-  )
-  SELECT coalesce(sum(r.credentials / t.credentials), 0) AS share_replaced
-  FROM replaced r
-  CROSS JOIN (
-      SELECT sum(active_credentials) AS credentials
-      FROM ecm.credential_baseline
-  ) t
-  WHERE r.replaced_on <= DATE '{period_end}'"))
-
-year_cards <- tibble(
-  card = c(
-    "2 First sign-in", "4 Users who reached a public service",
-    "5 SSO events to public services", "7 Public services with SSO events",
-    "9 Biggest day", "11 ECM applications", "11 ECM active credentials",
-    "11 ECM volume replaced"
-  ),
-  value = c(
-    paste(year_first$et_time, year_first$service_name_en),
-    comma(as.double(year_users)),
-    comma(sum(year_sso_by_service$sso_events)),
-    as.character(sum(year_sso_by_service$sso_events > 0)),
-    paste(year_biggest_days$et_day[1], comma(as.double(year_biggest_days$users[1]))),
-    as.character(year_ecm$applications),
-    comma(as.double(year_ecm$credentials)),
-    percent(year_ecm_replaced$share_replaced, accuracy = 0.1)
-  )
-)
-```
-
-::: {.column-page}
-::: {.grid}
-::: {.g-col-6}
-```{r tbl-year-cards}
-dash_table(year_cards, height = 320,
-           columns = list(card = colDef(minWidth = 220)))
-```
-:::
-::: {.g-col-6}
-```{r tbl-year-passkeys}
-dash_table(year_passkey_share, height = 320,
-           columns = list(passkey_share = colDef(
-             format = colFormat(percent = TRUE, digits = 1)
-           )))
-```
-:::
-::: {.g-col-6}
-```{r tbl-year-services}
-dash_table(year_sso_by_service, height = 320)
-```
-:::
-::: {.g-col-6}
-```{r tbl-year-biggest-days}
-dash_table(year_biggest_days, height = 320)
 ```
 :::
 :::

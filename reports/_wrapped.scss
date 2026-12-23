@@ -1,15 +1,16 @@
-// Wrapped-style cards for Signal Check #14 (CanadaLoginfy Wrapped) only.
-//
-// Evokes the year-in-review look without Spotify's marks or fonts: near-black
-// cards, blurred neon glows, film grain, and a wide black display face. Cards
-// fill the window and snap on scroll; on a wide screen they sit in a centred
-// phone-shaped column over a full-window glow.
+// Wrapped-style cards for Signal Check #14 only. Cards fill the window and snap
+// on scroll; on a wide screen they sit in a phone-shaped column over a glow.
 
 /*-- scss:defaults --*/
 
 $body-bg: #0b0b0b;
 $body-color: #ffffff;
 $link-color: #cdf564;
+
+@mixin display-type {
+  font-family: var(--display);
+  font-weight: 900;
+}
 
 /*-- scss:rules --*/
 
@@ -34,14 +35,13 @@ $link-color: #cdf564;
 }
 
 html {
-  background: #0b0b0b;
+  background: $body-bg;
   scroll-snap-type: y mandatory;
   scroll-behavior: smooth;
 }
 
 body {
   background: transparent;
-  color: #ffffff;
   margin: 0;
   overflow-x: hidden;
 }
@@ -151,7 +151,7 @@ main.content {
   scroll-snap-stop: always;
   background: var(--ink);
 
-  // Two glows per card, top and bottom, as in the reference screens.
+  // Two glows per card, top and bottom.
   &::before,
   &::after {
     content: "";
@@ -198,16 +198,14 @@ main.content {
 // Type ------------------------------------------------------------------------
 
 .wr-display {
-  font-family: var(--display);
-  font-weight: 900;
+  @include display-type;
   font-size: calc(var(--col) * 0.066);
   line-height: 1.08;
   letter-spacing: -0.015em;
 }
 
 .wr-big {
-  font-family: var(--display);
-  font-weight: 900;
+  @include display-type;
   font-size: calc(var(--col) * 0.2);
   line-height: 1;
   letter-spacing: -0.03em;
@@ -220,13 +218,14 @@ main.content {
   font-size: min(calc(var(--col) * 0.2), calc(var(--col) * 1.1 / var(--chars)));
 }
 
+// The rem floors keep small text readable in a short window or at high zoom.
 .wr-body {
-  font-size: calc(var(--col) * 0.047);
+  font-size: max(1rem, calc(var(--col) * 0.047));
   line-height: 1.3;
 }
 
 .wr-small {
-  font-size: calc(var(--col) * 0.032);
+  font-size: max(0.875rem, calc(var(--col) * 0.032));
   line-height: 1.35;
   color: rgba(255, 255, 255, 0.72);
 }
@@ -237,19 +236,14 @@ main.content {
 
 // Chrome ----------------------------------------------------------------------
 
-.wr-chrome {
+.wr-progress {
   position: fixed;
-  top: 0;
+  top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  width: var(--col);
-  z-index: 50;
-  pointer-events: none;
-}
-
-.wr-progress {
+  width: calc(var(--col) - 36px);
   height: 4px;
-  margin: 12px 18px 0;
+  z-index: 50;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.22);
   overflow: hidden;
@@ -278,7 +272,7 @@ main.content {
   color: rgba(255, 255, 255, 0.85);
   font-size: 0.95rem;
   cursor: pointer;
-  transition: opacity 0.3s;
+  transition: opacity 0.3s, visibility 0.3s;
 
   svg {
     width: 52px;
@@ -296,7 +290,7 @@ main.content {
 
   &.wr-hidden {
     opacity: 0;
-    pointer-events: none;
+    visibility: hidden;
   }
 }
 
@@ -343,6 +337,11 @@ main.content {
 
 // Card 6: the quiz -------------------------------------------------------------
 
+// The quiz fills its card, so its heading sits on the glow. Dim it for contrast.
+.wcard:has(.wr-quiz)::before {
+  opacity: 0.35;
+}
+
 .wr-quiz {
   display: flex;
   flex-direction: column;
@@ -357,8 +356,7 @@ main.content {
     border-radius: 999px;
     background: rgba(18, 18, 18, 0.85);
     color: var(--accent);
-    font-family: var(--display);
-    font-weight: 900;
+    @include display-type;
     font-size: calc(var(--col) * 0.05);
     cursor: pointer;
     transition: background 0.25s, color 0.25s;
@@ -400,8 +398,7 @@ main.content {
     gap: 0.8rem;
     padding: 0.85rem 0.2rem;
     border-bottom: 2px solid var(--accent);
-    font-family: var(--display);
-    font-weight: 900;
+    @include display-type;
     font-size: calc(var(--col) * 0.052);
     line-height: 1.1;
 
@@ -436,12 +433,11 @@ main.content {
 
   .wr-label {
     color: #ffffff;
-    font-size: calc(var(--col) * 0.034);
+    font-size: max(0.875rem, calc(var(--col) * 0.034));
   }
 
   .wr-value {
-    font-family: var(--display);
-    font-weight: 900;
+    @include display-type;
     font-size: calc(var(--col) * 0.05);
     line-height: 1.1;
   }
@@ -476,7 +472,7 @@ main.content {
 
   &:hover,
   &:focus-visible {
-    background: var(--accent);
+    background: var(--lime);
   }
 }
 
@@ -484,6 +480,20 @@ main.content {
   width: calc(var(--col) * 0.22);
   height: auto;
   margin-top: 1.4rem;
+}
+
+// Short, wide windows -----------------------------------------------------------
+
+// Move Next beside the column, where it cannot cover a card, and use the space.
+@media (max-height: 720px) and (min-aspect-ratio: 1/1) {
+  .wr-next {
+    left: calc(50% - var(--col) / 2 - 5rem);
+  }
+
+  .wcard {
+    padding-top: 2.5rem;
+    padding-bottom: 2.5rem;
+  }
 }
 
 // Reduced motion ------------------------------------------------------------------
