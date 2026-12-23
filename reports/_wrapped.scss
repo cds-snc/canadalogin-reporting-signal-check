@@ -483,7 +483,66 @@ main.content {
   opacity: 0.85;
 }
 
-// Card 12 ---------------------------------------------------------------------
+// Card 12: the easter egg --------------------------------------------------------
+
+.wr-egg {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+
+  svg {
+    display: block;
+    width: calc(var(--col) * 0.2);
+    height: auto;
+    transition: transform 0.25s;
+  }
+
+  &:hover svg {
+    transform: rotate(-8deg);
+  }
+
+  &:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 6px;
+    border-radius: 8px;
+  }
+}
+
+.wr-cat {
+  position: absolute;
+  right: 1rem;
+  bottom: -1.2rem;
+  width: calc(var(--col) * 0.42);
+  visibility: hidden;
+  transform: translateY(112%);
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.55s;
+  cursor: pointer;
+
+  &.is-up {
+    visibility: visible;
+    transform: none;
+  }
+
+  // The drawing is black, so a white outline keeps it visible on the card.
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+    filter: drop-shadow(1.5px 0 0 #ffffff) drop-shadow(-1.5px 0 0 #ffffff)
+      drop-shadow(0 1.5px 0 #ffffff) drop-shadow(0 -1.5px 0 #ffffff);
+  }
+}
+
+.wr-cat-caption {
+  margin-bottom: 0.3rem;
+  text-align: center;
+  color: #ffffff;
+  font-weight: 700;
+  transform: rotate(-4deg);
+}
+
+// Card 13 ---------------------------------------------------------------------
 
 .wr-button {
   display: inline-block;
@@ -539,6 +598,11 @@ main.content {
   .wr-js .wcard .wr-in {
     opacity: 1;
     transform: none;
+    transition: none;
+  }
+
+  .wr-egg svg,
+  .wr-cat {
     transition: none;
   }
 }

@@ -189,6 +189,34 @@ ecm_replaced <- replacements |>
 
 ecm_age <- floor(as.numeric(period_end - gckey_launch) / 365.25)
 
+# Card 12 ----------------------------------------------------------------------
+#
+# Easter egg finds as a share of page views, per Signal Check from its
+# publication date. Editions published before tracking began are left out.
+egg_tracking_start <- as.Date("2026-07-23")
+
+egg_events <- tbl(con, in_schema("google_analytics", "meta_page_events")) |>
+  filter(
+    page_kind == "signal_check",
+    eventname %in% c("easter_egg_cat", "page_view"),
+    as.Date(date) <= period_end
+  ) |>
+  group_by(date, pagepath_redacted, eventname) |>
+  summarise(n = sum(eventcount, na.rm = TRUE), .groups = "drop") |>
+  collect() |>
+  filter(grepl("[0-9]{8}_signal-check[.]html$", pagepath_redacted)) |>
+  mutate(
+    n = as.double(n),
+    # The date in the file name is the day the edition was sent.
+    published = as.Date(
+      sub(".*([0-9]{8})_signal-check.*", "\\1", pagepath_redacted), "%Y%m%d"
+    )
+  ) |>
+  filter(published >= egg_tracking_start, as.Date(date) >= published)
+
+egg_share <- sum(egg_events$n[egg_events$eventname == "easter_egg_cat"]) /
+  sum(egg_events$n[egg_events$eventname == "page_view"])
+
 DBI::dbDisconnect(con)
 
 # Presentation -----------------------------------------------------------------
@@ -440,7 +468,54 @@ of your twin's volume. Every twin needs a head start.
 ```
 :::
 
-::: {.wcard .wr-white data-track="card-12-tada"}
+::: {.wcard .wr-teal data-track="card-12-easter-egg"}
+```{=html}
+<button class="wr-in wr-egg" type="button" aria-label="Easter egg"
+        aria-expanded="false" aria-controls="wr-cat">
+  <svg viewBox="0 0 100 125" aria-hidden="true">
+    <clipPath id="wr-shell">
+      <path d="M50 4C76 4 95 46 95 76a45 45 0 0 1-90 0C5 46 24 4 50 4z"/>
+    </clipPath>
+    <g clip-path="url(#wr-shell)" fill="none" stroke-width="9">
+      <rect width="100" height="125" fill="#4fd1c5"/>
+      <path d="M-5 48l14-12 14 12 14-12 14 12 14-12 14 12 14-12 14 12" stroke="#121212"/>
+      <path d="M-5 69h110" stroke="#f6877b"/>
+      <path d="M-5 96l14-12 14 12 14-12 14 12 14-12 14 12 14-12 14 12" stroke="#a99ff5"/>
+    </g>
+  </svg>
+</button>
+```
+
+::: {.wr-in .wr-display}
+About
+:::
+
+::: {.wr-in .wr-big}
+`r percent(egg_share, accuracy = 1)`
+:::
+
+::: {.wr-in .wr-display}
+of you found our hidden easter eggs
+:::
+
+::: {.wr-in .wr-body}
+We'd rank you by who found the most, but our analytics only show us totals, not
+who you are.
+:::
+
+::: {.wr-in .wr-small}
+There might be one on this card, too.
+:::
+
+```{=html}
+<div class="wr-cat" id="wr-cat">
+  <div class="wr-cat-caption">ho ho ho</div>
+  <img src="../img/cat-santa.png" alt="A graffiti drawing of a cat clinging to a ledge by its paws, in the style of the 'Hang in there' poster, wearing a red Santa hat.">
+</div>
+```
+:::
+
+::: {.wcard .wr-white data-track="card-13-tada"}
 ::: {.wr-in .wr-display}
 Tada, all your numbers in one place
 :::
@@ -556,6 +631,22 @@ Counts run from launch on
     quiz.closest(".wcard").scrollIntoView({ block: "end" });
     if (typeof gtag === "function") gtag("event", "wrapped_quiz_" + b.dataset.guess);
   });
+
+  // The easter egg: the cat pops up. GA counts the first reveal only, under the
+  // same event name as in other editions.
+  var egg = document.querySelector(".wr-egg");
+  var cat = document.querySelector(".wr-cat");
+  var found = false;
+  function toggleCat() {
+    var shown = cat.classList.toggle("is-up");
+    egg.setAttribute("aria-expanded", String(shown));
+    if (shown && !found && typeof gtag === "function") {
+      gtag("event", "easter_egg_cat");
+      found = true;
+    }
+  }
+  egg.addEventListener("click", toggleCat);
+  cat.addEventListener("click", toggleCat);
 })();
 </script>
 ```
