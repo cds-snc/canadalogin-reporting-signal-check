@@ -227,6 +227,7 @@ main.content {
 .wr-small {
   font-size: max(0.875rem, calc(var(--col) * 0.032));
   line-height: 1.35;
+  text-wrap: balance;
   color: rgba(255, 255, 255, 0.72);
 }
 

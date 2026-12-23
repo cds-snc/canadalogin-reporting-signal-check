@@ -222,11 +222,11 @@ format_clock <- function(t) {
 
 ::: {.wcard .wr-lavender data-track="card-01-intro"}
 ::: {.wr-in .wr-display}
-Buckle up, CanadaLogin
+CanadaLoginfy Wrapped
 :::
 
 ::: {.wr-in .wr-body}
-CanadaLoginfy Wrapped
+2026 was our first year. Here's how it went.
 :::
 
 ::: {.wr-in .wr-swipe}
@@ -240,7 +240,7 @@ Swipe up for more
 :::
 
 ::: {.wr-in .wr-small}
-CanadaLogin Signal Check #`r params$edition`, for all of 2026
+CanadaLogin Signal Check #`r params$edition`
 :::
 :::
 
@@ -443,7 +443,7 @@ Questions? Find us on Slack
 :::
 
 ::: {.wr-in .wr-small}
-Made by the EDCP Data and Research Team.\
+Made with care by the EDCP Data and Research Team.\
 Counts run from launch on
 `r format_long_date(year_start)` to `r format_long_date(period_end)`.
 
