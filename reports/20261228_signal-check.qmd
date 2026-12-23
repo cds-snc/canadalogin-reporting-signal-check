@@ -1,0 +1,656 @@
+---
+title: "CanadaLoginfy Wrapped 2026"
+author: "EDCP Data and Research Team"  # colin.douglas@cds-snc.ca
+date: "2026-12-28"
+params:
+  edition: 14
+  ga_page_title: "CanadaLogin Signal Check #14: CanadaLoginfy Wrapped"
+format:
+  html:
+    embed-resources: true
+    page-layout: custom
+    theme: [cosmo, _fonts.scss, _wrapped.scss]   # _wrapped.scss: this edition only
+    toc: false
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+# A year in review, styled after a music-streaming "Wrapped". Queries are frozen
+# to launch (April 22, 2026) through `period_end`.
+source("../R/connection.R")
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(dbplyr)
+  library(scales)
+})
+
+con <- connect_athena()
+
+year_start <- as.Date("2026-04-22")
+# Set to 2026-12-27 and re-render on publication day.
+period_end <- as.Date("2026-12-22")
+
+# Card 6 compares passkey share in the month passkeys went public (July 6) with
+# the month of the period end.
+passkey_before_month <- "2026-07"
+passkey_after_month <- format(period_end, "%Y-%m")
+
+# GCKey, the older half of ECM, went live in September 2012.
+gckey_launch <- as.Date("2012-09-01")
+
+edcp_slack_url <- "https://gcdigital.slack.com/archives/C0A6S9F7KV4"
+
+# Cards 2, 4, 5, 7, 8 and 9 ----------------------------------------------------
+#
+# Successful SSO events to public services, one row per user, service and
+# Eastern day, from each service's launch day (cookbook: multi-service-users).
+# Bot sign-ups never reach a service, so they are not counted.
+public_services <- tbl(con, in_schema("rp", "alias")) |>
+  inner_join(tbl(con, in_schema("rp", "service")), by = "rp_id") |>
+  filter(!is_internal) |>
+  distinct(applicationid = alias, service_name_en, operator, launch_date)
+
+service_use <- tbl(
+  con, in_schema("ibm_verify_events_raw", "application_usage")
+) |>
+  filter(
+    result == "success", !is.na(userid), !userid %in% c("", "UNKNOWN")
+  ) |>
+  mutate(et_time = sql(paste(
+    "with_timezone(CAST(substr(time, 1, 19) AS timestamp), 'UTC')",
+    "AT TIME ZONE 'America/Toronto'"
+  ))) |>
+  mutate(
+    et_day = sql("date(et_time)"),
+    et_time = sql("format_datetime(et_time, 'yyyy-MM-dd HH:mm:ss')")
+  ) |>
+  inner_join(public_services, by = "applicationid") |>
+  filter(et_day >= as.Date(launch_date), et_day <= period_end) |>
+  group_by(et_day, userid, service_name_en, operator) |>
+  summarise(
+    sso_events = n(), first_time = min(et_time, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  collect() |>
+  mutate(
+    et_day = as.Date(et_day),
+    sso_events = as.double(sso_events),
+    # The clock time is already Eastern; "UTC" only stops R from shifting it.
+    first_time = as.POSIXct(first_time, tz = "UTC")
+  )
+
+first_sign_in <- slice_min(service_use, first_time, n = 1, with_ties = FALSE)
+total_users <- n_distinct(service_use$userid)
+
+sso_by_service <- count(
+  service_use, service_name_en, wt = sso_events, name = "sso_events", sort = TRUE
+)
+total_sso_events <- sum(sso_by_service$sso_events)
+top_services <- head(sso_by_service$service_name_en, 5)
+
+biggest_day <- service_use |>
+  group_by(et_day) |>
+  summarise(users = n_distinct(userid)) |>
+  slice_max(users, n = 1, with_ties = FALSE)
+
+biggest_day_top_service <- service_use |>
+  filter(et_day == biggest_day$et_day) |>
+  count(service_name_en, sort = TRUE, name = "users") |>
+  slice_head(n = 1) |>
+  pull(service_name_en)
+
+# Card 6 -----------------------------------------------------------------------
+#
+# Passkey share of successful second factors at sign-in, for the two months
+# compared (cookbook: sign-in-factor-share-of-successes).
+passkey_share <- tbl(
+  con, in_schema("ibm_verify_events_transformed", "events_mfa_activity")
+) |>
+  mutate(month = substr(from_date, 1L, 7L)) |>
+  filter(
+    month %in% c(passkey_before_month, passkey_after_month),
+    as.Date(from_date) <= period_end,
+    mfa_type %in% c("sms_otp", "voice_otp", "fido2"),
+    result == "success"
+  ) |>
+  group_by(month) |>
+  summarise(
+    passkeys = sum(if_else(mfa_type == "fido2", count, 0L), na.rm = TRUE),
+    successes = sum(count, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  collect() |>
+  mutate(share = as.double(passkeys) / as.double(successes))
+
+passkey_before <- passkey_share$share[passkey_share$month == passkey_before_month]
+passkey_after <- passkey_share$share[passkey_share$month == passkey_after_month]
+
+# The quiz answer, judged on the whole percentages the card shows. Its names
+# match the buttons' data-guess values.
+passkey_change <- sign(round(passkey_after * 100) - round(passkey_before * 100))
+passkey_answer <- c(
+  lower = "Lower", same = "The same", higher = "Higher"
+)[passkey_change + 2]
+
+# Card 11 ----------------------------------------------------------------------
+#
+# ECM's FY25-26 size, and the share of it replaced by the period end (cookbook:
+# legacy-volume-replaced).
+ecm_baseline <- tbl(con, in_schema("ecm", "credential_baseline"))
+sic_split <- tbl(con, in_schema("ecm", "sic_split"))
+
+mapped <- ecm_baseline |>
+  inner_join(tbl(con, in_schema("rp", "alias")), by = c(ecm_service = "alias")) |>
+  distinct(ecm_service, rp_id, credentials = active_credentials)
+
+# part_share repeats on each row of a part, so take it once per part.
+parts <- sic_split |>
+  group_by(ecm_service, part) |>
+  summarise(part_share = max(part_share, na.rm = TRUE), .groups = "drop") |>
+  group_by(ecm_service) |>
+  mutate(total_share = sum(part_share, na.rm = TRUE)) |>
+  ungroup()
+
+replacements <- union_all(
+  # An ECM application that is not split counts whole.
+  mapped |>
+    anti_join(sic_split, by = "ecm_service") |>
+    transmute(ecm_service, part = ecm_service, rp_id, credentials),
+  # A split ECM application counts part by part.
+  sic_split |>
+    select(ecm_service, part, rp_id) |>
+    inner_join(parts, by = c("ecm_service", "part")) |>
+    inner_join(distinct(mapped, ecm_service, credentials), by = "ecm_service") |>
+    transmute(ecm_service, part, rp_id,
+              credentials = credentials * part_share / total_share)
+)
+
+ecm_credentials <- ecm_baseline |>
+  summarise(credentials = sum(active_credentials, na.rm = TRUE)) |>
+  pull(credentials) |>
+  as.double()
+
+ecm_replaced <- replacements |>
+  left_join(tbl(con, in_schema("rp", "service")), by = "rp_id") |>
+  group_by(ecm_service, part) |>
+  # Replaced when its last service launched, and NA until all have.
+  summarise(
+    credentials = max(credentials, na.rm = TRUE),
+    replaced_on = if_else(any(is.na(launch_date)), NA,
+                          max(as.Date(launch_date), na.rm = TRUE)),
+    .groups = "drop"
+  ) |>
+  filter(replaced_on <= period_end) |>
+  summarise(credentials = coalesce(sum(credentials, na.rm = TRUE), 0)) |>
+  pull(credentials) / ecm_credentials
+
+ecm_age <- floor(as.numeric(period_end - gckey_launch) / 365.25)
+
+# Card 12 ----------------------------------------------------------------------
+#
+# Easter egg finds as a share of page views, per Signal Check from its
+# publication date. Editions published before tracking began are left out.
+egg_tracking_start <- as.Date("2026-07-23")
+
+egg_events <- tbl(con, in_schema("google_analytics", "meta_page_events")) |>
+  filter(
+    page_kind == "signal_check",
+    eventname %in% c("easter_egg_cat", "page_view"),
+    as.Date(date) <= period_end
+  ) |>
+  group_by(date, pagepath_redacted, eventname) |>
+  summarise(n = sum(eventcount, na.rm = TRUE), .groups = "drop") |>
+  collect() |>
+  filter(grepl("[0-9]{8}_signal-check[.]html$", pagepath_redacted)) |>
+  mutate(
+    n = as.double(n),
+    # The date in the file name is the day the edition was sent.
+    published = as.Date(
+      sub(".*([0-9]{8})_signal-check.*", "\\1", pagepath_redacted), "%Y%m%d"
+    )
+  ) |>
+  filter(published >= egg_tracking_start, as.Date(date) >= published)
+
+egg_share <- sum(egg_events$n[egg_events$eventname == "easter_egg_cat"]) /
+  sum(egg_events$n[egg_events$eventname == "page_view"])
+
+DBI::dbDisconnect(con)
+
+# Presentation -----------------------------------------------------------------
+
+# A count that the script animates up from zero. The final value is the text, so
+# it reads correctly without script and to screen readers.
+count_up <- function(x) {
+  sprintf('<span class="wr-count" style="--chars: %d">%s</span>',
+          nchar(comma(x)), comma(x))
+}
+
+# "9:47 a.m.", with a no-break space.
+format_clock <- function(t) {
+  half <- if (as.integer(format(t, "%H")) < 12L) "a.m." else "p.m."
+  paste0(sub("^0", "", format(t, "%I:%M")), "\u00a0", half)
+}
+```
+
+```{=html}
+<div class="wr-bg" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+<div class="wr-grain" aria-hidden="true"></div>
+<div class="wr-progress" aria-hidden="true"><span></span></div>
+<button class="wr-next" type="button" aria-label="Next card">
+  <span>Next</span>
+  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#ffffff"
+       stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3v18M4 13l8 8 8-8"/>
+  </svg>
+</button>
+```
+
+::: {.wcard .wr-lavender data-track="card-01-intro"}
+::: {.wr-in .wr-display}
+CanadaLoginfy Wrapped
+:::
+
+::: {.wr-in .wr-body}
+2026 was our first year. Here's how it went.
+:::
+
+::: {.wr-in}
+```{=html}
+<button class="wr-swipe" type="button">
+  <span class="wr-for-touch">
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#ffffff"
+         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 21V3M4 11l8-8 8 8"/>
+    </svg>
+    Swipe up for more
+  </span>
+  <span class="wr-for-mouse">
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#ffffff"
+         stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3v18M4 13l8 8 8-8"/>
+    </svg>
+    Click or scroll for more
+  </span>
+</button>
+```
+:::
+
+::: {.wr-in .wr-small}
+CanadaLogin Signal Check #`r params$edition`
+:::
+:::
+
+::: {.wcard .wr-coral data-track="card-02-first"}
+::: {.wr-in .wr-display}
+On `r format_long_date(first_sign_in$et_day)` at
+`r format_clock(first_sign_in$first_time)`
+:::
+
+::: {.wr-in .wr-body}
+The first sign-in of 2026
+:::
+
+::: {.wr-in .wr-display}
+`r first_sign_in$service_name_en` by `r first_sign_in$operator`
+:::
+:::
+
+::: {.wcard .wr-lime data-track="card-03-tally"}
+::: {.wr-in .wr-display}
+Your users signed in a lot this year
+:::
+
+::: {.wr-in .wr-body}
+We kept a tally.
+:::
+:::
+
+::: {.wcard .wr-teal data-track="card-04-users"}
+::: {.wr-in .wr-display}
+Good job
+:::
+
+::: {.wr-in .wr-big}
+`r count_up(total_users)`
+:::
+
+::: {.wr-in .wr-display}
+users used CanadaLogin to sign in to a service
+:::
+:::
+
+::: {.wcard .wr-coral data-track="card-05-sso-events"}
+::: {.wr-in .wr-display}
+And they did it
+:::
+
+::: {.wr-in .wr-big}
+`r count_up(total_sso_events)`
+:::
+
+::: {.wr-in .wr-display}
+times
+:::
+:::
+
+::: {.wcard .wr-lavender data-track="card-06-quiz"}
+::: {.wr-in .wr-display}
+Your passkey share in July was
+:::
+
+::: {.wr-in .wr-big}
+`r percent(passkey_before, accuracy = 1)`
+:::
+
+::: {.wr-in .wr-small}
+Share of sign-in second steps done with a passkey.
+:::
+
+::: {.wr-in .wr-body}
+But what about December?
+:::
+
+```{=html}
+<div class="wr-in wr-quiz" data-answer="`r names(passkey_answer)`">
+  <button type="button" data-guess="higher" aria-pressed="false">Higher</button>
+  <button type="button" data-guess="same" aria-pressed="false">The same</button>
+  <button type="button" data-guess="lower" aria-pressed="false">Lower</button>
+</div>
+<p class="wr-answer wr-body" aria-live="polite"
+   data-text="`r passkey_answer`! Passkeys were `r percent(passkey_after, accuracy = 1)` in December."></p>
+```
+:::
+
+::: {.wcard .wr-coral data-track="card-07-services"}
+::: {.wr-in .wr-display}
+Your users jumped between `r nrow(sso_by_service)` services
+:::
+
+::: {.wr-in .wr-body}
+Their thumbs must be sore.
+:::
+:::
+
+::: {.wcard .wr-coral data-track="card-08-top-services"}
+::: {.wr-in .wr-display}
+Your top services
+:::
+
+```{=html}
+<ol class="wr-in wr-top">
+`r paste0("<li>", htmltools::htmlEscape(top_services), "</li>", collapse = "\n")`
+</ol>
+```
+:::
+
+::: {.wcard .wr-lime data-track="card-09-biggest-day"}
+::: {.wr-in .wr-display}
+Your biggest day was `r format_long_date(biggest_day$et_day)`
+:::
+
+::: {.wr-in .wr-big}
+`r count_up(biggest_day$users)`
+:::
+
+::: {.wr-in .wr-display}
+users signed in to a service
+:::
+
+::: {.wr-in .wr-body}
+`r biggest_day_top_service` drew the biggest crowd.
+:::
+:::
+
+::: {.wcard .wr-lavender data-track="card-10-chemistry"}
+::: {.wr-in .wr-display}
+You and your users had chemistry
+:::
+
+::: {.wr-in .wr-body}
+So, who's your twin?
+:::
+:::
+
+::: {.wcard .wr-lime data-track="card-11-twin"}
+```{=html}
+<svg class="wr-in wr-twin-icon" viewBox="0 0 100 100" aria-hidden="true">
+  <defs>
+    <linearGradient id="wr-ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a99ff5"/>
+      <stop offset="0.5" stop-color="#f6877b"/>
+      <stop offset="1" stop-color="#4fd1c5"/>
+    </linearGradient>
+  </defs>
+  <circle cx="50" cy="50" r="46" fill="none" stroke="url(#wr-ring)" stroke-width="5"/>
+  <g fill="none" stroke="#cdf564" stroke-width="3" stroke-linecap="round">
+    <circle cx="39" cy="50" r="20"/>
+    <circle cx="61" cy="50" r="20"/>
+    <circle cx="31" cy="46" r="0.6"/><circle cx="38" cy="46" r="0.6"/>
+    <circle cx="62" cy="46" r="0.6"/><circle cx="69" cy="46" r="0.6"/>
+    <path d="M29 55 q5.5 5 11 0"/>
+    <path d="M60 55 q5.5 5 11 0"/>
+    <path d="M47 50 v-3 a3 3 0 0 1 6 0 v3"/>
+  </g>
+  <rect x="45.5" y="50" width="9" height="7.5" rx="1.5" fill="#cdf564"/>
+</svg>
+```
+
+::: {.wr-in .wr-display}
+My CIAM Twin
+:::
+
+::: {.wr-in}
+[Located close to:]{.wr-small .wr-white-text}\
+[Ottawa, Canada]{.wr-display}
+:::
+
+```{=html}
+<div class="wr-in wr-twin-grid">
+  <div><div class="wr-label">Age</div><div class="wr-value">`r ecm_age`</div></div>
+  <div><div class="wr-label">Star sign</div><div class="wr-value">Gemini</div></div>
+  <div><div class="wr-label">Active credentials</div>
+    <div class="wr-value">`r number(ecm_credentials / 1e6, accuracy = 0.1)` million</div></div>
+  <div><div class="wr-label">Launched</div>
+    <div class="wr-value">`r format(gckey_launch, "%B %Y")`</div></div>
+</div>
+```
+
+::: {.wr-in .wr-body}
+This year, CanadaLogin replaced **`r percent(ecm_replaced, accuracy = 0.1)`**
+of your twin's volume. Every twin needs a head start.
+:::
+
+```{=html}
+<div class="wr-globe" aria-hidden="true"></div>
+```
+:::
+
+::: {.wcard .wr-teal data-track="card-12-easter-egg"}
+```{=html}
+<button class="wr-in wr-egg" type="button" aria-label="Easter egg"
+        aria-expanded="false" aria-controls="wr-cat">
+  <svg viewBox="0 0 100 125" aria-hidden="true">
+    <clipPath id="wr-shell">
+      <path d="M50 4C76 4 95 46 95 76a45 45 0 0 1-90 0C5 46 24 4 50 4z"/>
+    </clipPath>
+    <g clip-path="url(#wr-shell)" fill="none" stroke-width="9">
+      <rect width="100" height="125" fill="#4fd1c5"/>
+      <path d="M-5 48l14-12 14 12 14-12 14 12 14-12 14 12 14-12 14 12" stroke="#121212"/>
+      <path d="M-5 69h110" stroke="#f6877b"/>
+      <path d="M-5 96l14-12 14 12 14-12 14 12 14-12 14 12 14-12 14 12" stroke="#a99ff5"/>
+    </g>
+  </svg>
+</button>
+```
+
+::: {.wr-in .wr-display}
+About
+:::
+
+::: {.wr-in .wr-big}
+`r percent(egg_share, accuracy = 1)`
+:::
+
+::: {.wr-in .wr-display}
+of you found our hidden easter eggs
+:::
+
+::: {.wr-in .wr-body}
+We'd rank you by who found the most, but our analytics only show us totals, not
+who you are.
+:::
+
+::: {.wr-in .wr-small}
+There might be one on this card, too.
+:::
+
+```{=html}
+<div class="wr-cat" id="wr-cat">
+  <div class="wr-cat-caption">ho ho ho</div>
+  <img src="../img/cat-santa.png" alt="A graffiti drawing of a cat clinging to a ledge by its paws, in the style of the 'Hang in there' poster, wearing a red Santa hat.">
+</div>
+```
+:::
+
+::: {.wcard .wr-white data-track="card-13-tada"}
+::: {.wr-in .wr-display}
+Tada, all your numbers in one place
+:::
+
+::: {.wr-in .wr-body}
+Questions? Find us on Slack
+:::
+
+::: {.wr-in}
+[Open #edcp-data-and-research](`r edcp_slack_url`){.wr-button}
+:::
+
+::: {.wr-in .wr-small}
+Made with care by the EDCP Data and Research Team.\
+Counts run from launch on
+`r format_long_date(year_start)` to `r format_long_date(period_end)`.
+
+[![](../img/cds-snc.png){.wr-signature fig-alt="Canadian Digital Service"}](https://digital.canada.ca)
+:::
+:::
+
+```{=html}
+<script>
+(function () {
+  document.documentElement.classList.add("wr-js");
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var cards = Array.from(document.querySelectorAll(".wcard"));
+  var next = document.querySelector(".wr-next");
+  var bar = document.querySelector(".wr-progress span");
+
+  // Count a number up from zero, once, when its card arrives.
+  function countUp(el) {
+    if (still || el.dataset.done) return;
+    el.dataset.done = "1";
+    var target = Number(el.textContent.replace(/,/g, "")), start = null, ms = 1400;
+    var fmt = new Intl.NumberFormat("en-CA");
+    function step(t) {
+      if (start === null) start = t;
+      var p = Math.min(1, (t - start) / ms);
+      el.textContent = fmt.format(Math.round(target * (1 - Math.pow(1 - p, 3))));
+      if (p < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+
+  var current = 0;
+  var observer = new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      e.target.classList.add("is-in");
+      current = cards.indexOf(e.target);
+      next.classList.toggle("wr-hidden", current === cards.length - 1);
+      e.target.querySelectorAll(".wr-count").forEach(countUp);
+    });
+  }, { threshold: 0.55 });
+  cards.forEach(function (c) { observer.observe(c); });
+
+  function move(by) {
+    var to = Math.max(0, Math.min(current + by, cards.length - 1));
+    cards[to].scrollIntoView();
+  }
+  next.addEventListener("click", function () { move(1); });
+  document.querySelector(".wr-swipe").addEventListener("click", function () { move(1); });
+
+  // Left and right change cards. The browser already scrolls on up and down.
+  document.addEventListener("keydown", function (e) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    move(e.key === "ArrowRight" ? 1 : -1);
+  });
+
+  // One wheel gesture moves one card, because a mouse wheel's small steps would
+  // otherwise snap back. A card taller than the window scrolls to its edge first.
+  var wheelAt = 0, wheelSum = 0, wheelDone = false;
+  window.addEventListener("wheel", function (e) {
+    if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    if (e.timeStamp - wheelAt > 250) { wheelSum = 0; wheelDone = false; }
+    wheelAt = e.timeStamp;
+    var box = cards[current].getBoundingClientRect();
+    var tall = box.height > window.innerHeight + 1;
+    if (tall && (e.deltaY > 0 ? box.bottom > window.innerHeight + 1 : box.top < -1)) {
+      wheelDone = true;
+      return;
+    }
+    e.preventDefault();
+    wheelSum += e.deltaMode === 0 ? e.deltaY : e.deltaY * 40;
+    if (wheelDone || Math.abs(wheelSum) < 30) return;
+    wheelDone = true;
+    move(wheelSum > 0 ? 1 : -1);
+  }, { passive: false });
+
+  function progress() {
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    bar.style.width = (max > 0 ? (window.scrollY / max) * 100 : 0) + "%";
+  }
+  window.addEventListener("scroll", progress, { passive: true });
+  progress();
+
+  // The quiz: one guess, then the answer. The guess is in the GA event's name,
+  // because a parameter would need a custom dimension.
+  var quiz = document.querySelector(".wr-quiz");
+  var answer = document.querySelector(".wr-answer");
+  quiz.addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b || quiz.dataset.guessed) return;
+    quiz.dataset.guessed = "1";
+    b.setAttribute("aria-pressed", "true");
+    quiz.querySelectorAll("button").forEach(function (x) { x.disabled = true; });
+    var right = b.dataset.guess === quiz.dataset.answer;
+    answer.textContent = (right ? "You got it. " : "Not quite. ") + answer.dataset.text;
+    // On a small phone the card is taller than the window, which hides the answer.
+    quiz.closest(".wcard").scrollIntoView({ block: "end" });
+    if (typeof gtag === "function") gtag("event", "wrapped_quiz_" + b.dataset.guess);
+  });
+
+  // The easter egg: the cat pops up. GA counts the first reveal only, under the
+  // same event name as in other editions.
+  var egg = document.querySelector(".wr-egg");
+  var cat = document.querySelector(".wr-cat");
+  var found = false;
+  function toggleCat() {
+    var shown = cat.classList.toggle("is-up");
+    egg.setAttribute("aria-expanded", String(shown));
+    if (shown && !found && typeof gtag === "function") {
+      gtag("event", "easter_egg_cat");
+      found = true;
+    }
+  }
+  egg.addEventListener("click", toggleCat);
+  cat.addEventListener("click", toggleCat);
+})();
+</script>
+```
+
+{{< include _analytics.qmd >}}
+
+{{< include _render-info.qmd >}}
